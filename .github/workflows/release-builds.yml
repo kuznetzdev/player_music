@@ -61,7 +61,7 @@ jobs:
           pub-cache: true
           # Kotlin incremental compilation needs the plugin sources on the same drive as the checkout.
           pub-cache-path: ${{ github.workspace }}/.ci-pub-cache
-          pub-cache-key: flutter-pub-workspace-:os:-:channel:-:version:-:arch:-:hash:
+          pub-cache-key: 'flutter-pub-workspace-:os:-:channel:-:version:-:arch:-:hash:'
 
       - name: Install Flutter dependencies
         working-directory: cross_player
