@@ -1,0 +1,991 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'palette_preferences.dart';
+import 'player_controller.dart';
+import 'player_themes.dart';
+import 'equalizer_panel.dart';
+import 'seek_bar.dart';
+import 'signal_artwork.dart';
+import 'transport_controls.dart';
+
+enum _ImportAction { files, folder }
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(WaveApp(initialPalette: await loadPlayerPalette()));
+}
+
+class WaveApp extends StatefulWidget {
+  const WaveApp({super.key, this.initialPalette = PlayerPalette.neon});
+
+  final PlayerPalette initialPalette;
+
+  @override
+  State<WaveApp> createState() => _WaveAppState();
+}
+
+class _WaveAppState extends State<WaveApp> {
+  late PlayerPalette _palette = widget.initialPalette;
+
+  void _selectPalette(PlayerPalette palette) {
+    if (_palette == palette) return;
+    setState(() => _palette = palette);
+    unawaited(savePlayerPalette(palette));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final followsSystem = _palette == PlayerPalette.system;
+    return MaterialApp(
+      title: 'Волна',
+      debugShowCheckedModeBanner: false,
+      theme: followsSystem ? PlayerPalette.porcelain.theme : _palette.theme,
+      darkTheme: followsSystem ? PlayerPalette.neon.theme : null,
+      themeMode: followsSystem ? ThemeMode.system : ThemeMode.light,
+      themeAnimationDuration:
+          MediaQuery.maybeDisableAnimationsOf(context) == true
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
+      home: PlayerScreen(palette: _palette, onPaletteSelected: _selectPalette),
+    );
+  }
+}
+
+class PlayerScreen extends StatefulWidget {
+  const PlayerScreen({
+    super.key,
+    required this.palette,
+    required this.onPaletteSelected,
+  });
+
+  final PlayerPalette palette;
+  final ValueChanged<PlayerPalette> onPaletteSelected;
+
+  @override
+  State<PlayerScreen> createState() => _PlayerScreenState();
+}
+
+class _PlayerScreenState extends State<PlayerScreen> {
+  final player = PlayerController();
+  final _queueScroll = ScrollController();
+  final _queueSearch = TextEditingController();
+  final _queueSearchFocus = FocusNode();
+  List<int> _queueMatches = const [];
+  String _queueMatchQuery = '';
+  int _queueMatchTrackCount = -1;
+  SignalShape _signalShape = SignalShape.orbit;
+  double _signalIntensity = .65;
+  bool _signalSettingsOpen = false;
+
+  ColorScheme get _colors => Theme.of(context).colorScheme;
+
+  @override
+  void dispose() {
+    _queueScroll.dispose();
+    _queueSearch.dispose();
+    _queueSearchFocus.dispose();
+    player.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shortcuts = defaultTargetPlatform == TargetPlatform.windows;
+    final background = Theme.of(context).scaffoldBackgroundColor;
+    final dark = _colors.brightness == Brightness.dark;
+    final overlay = dark
+        ? SystemUiOverlayStyle.light
+        : SystemUiOverlayStyle.dark;
+    final screen = AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlay.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: background,
+        systemNavigationBarIconBrightness: dark
+            ? Brightness.light
+            : Brightness.dark,
+      ),
+      child: _screen(shortcuts),
+    );
+    if (!shortcuts) return screen;
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(
+          LogicalKeyboardKey.space,
+          control: true,
+          includeRepeats: false,
+        ): player.togglePlayback,
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+            _queueSearchFocus.requestFocus,
+        const SingleActivator(
+          LogicalKeyboardKey.arrowLeft,
+          control: true,
+          includeRepeats: false,
+        ): player.previous,
+        const SingleActivator(
+          LogicalKeyboardKey.arrowRight,
+          control: true,
+          includeRepeats: false,
+        ): player.next,
+        const SingleActivator(
+          LogicalKeyboardKey.keyO,
+          control: true,
+          includeRepeats: false,
+        ): player.pickFiles,
+        const SingleActivator(
+          LogicalKeyboardKey.keyO,
+          control: true,
+          shift: true,
+          includeRepeats: false,
+        ): player.pickFolder,
+      },
+      child: Focus(autofocus: true, skipTraversal: true, child: screen),
+    );
+  }
+
+  Widget _screen(bool shortcuts) => Scaffold(
+    body: DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: const Alignment(-.55, -1.2),
+          radius: 1.1,
+          colors: [
+            _colors.surfaceContainerLow,
+            Theme.of(context).scaffoldBackgroundColor,
+          ],
+        ),
+      ),
+      child: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 760;
+            final artworkHeight = (constraints.maxHeight * (wide ? .41 : .25))
+                .clamp(140.0, wide ? 288.0 : 226.0)
+                .toDouble();
+            final queueHeight = (constraints.maxHeight - 140)
+                .clamp(290.0, 532.0)
+                .toDouble();
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1192),
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    wide ? 34 : 16,
+                    wide ? 26 : 16,
+                    wide ? 34 : 16,
+                    24,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _header(shortcuts: shortcuts, wide: wide),
+                      SizedBox(height: wide ? 21 : 15),
+                      Divider(height: 1, color: _colors.outlineVariant),
+                      SizedBox(height: wide ? 22 : 16),
+                      ListenableBuilder(
+                        listenable: player,
+                        builder: (context, _) {
+                          final nowPlaying = _nowPlaying(
+                            shortcuts: shortcuts,
+                            wide: wide,
+                            artworkHeight: artworkHeight,
+                          );
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (player.error case final error?) ...[
+                                _error(error),
+                                const SizedBox(height: 12),
+                              ],
+                              if (wide)
+                                _deckFrame(
+                                  Stack(
+                                    children: [
+                                      Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(flex: 15, child: nowPlaying),
+                                          const SizedBox(width: 1),
+                                          Expanded(
+                                            flex: 9,
+                                            child: _queue(height: queueHeight),
+                                          ),
+                                        ],
+                                      ),
+                                      Positioned.fill(
+                                        child: IgnorePointer(
+                                          child: Row(
+                                            children: [
+                                              const Spacer(flex: 15),
+                                              VerticalDivider(
+                                                width: 1,
+                                                color: _colors.outlineVariant,
+                                              ),
+                                              const Spacer(flex: 9),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  radius: 20,
+                                )
+                              else ...[
+                                _deckFrame(nowPlaying),
+                                const SizedBox(height: 16),
+                                _deckFrame(
+                                  _queue(
+                                    height: player.tracks.length > 10
+                                        ? queueHeight
+                                        : null,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    ),
+  );
+
+  Widget _header({required bool shortcuts, required bool wide}) => Wrap(
+    alignment: WrapAlignment.spaceBetween,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: wide ? 12 : 8,
+    runSpacing: 12,
+    children: [
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: _colors.primaryContainer,
+              border: Border.all(color: _colors.outlineVariant),
+              borderRadius: const BorderRadius.all(Radius.circular(12)),
+            ),
+            child: SizedBox.square(
+              dimension: wide ? 42 : 34,
+              child: Icon(
+                Icons.graphic_eq_rounded,
+                color: _colors.onPrimaryContainer,
+                size: wide ? 24 : 21,
+              ),
+            ),
+          ),
+          SizedBox(width: wide ? 10 : 7),
+          Text(
+            'Волна',
+            style: TextStyle(
+              color: _colors.onSurface,
+              fontFamily: 'Tektur',
+              fontSize: wide ? 27 : 23,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -.4,
+            ),
+          ),
+        ],
+      ),
+      Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          _paletteMenu(wide),
+          Tooltip(
+            message: shortcuts
+                ? 'Добавить файлы (Ctrl+O) или папку (Ctrl+Shift+O)'
+                : 'Добавить файлы или папку',
+            child: PopupMenuButton<_ImportAction>(
+              tooltip: 'Добавить музыку',
+              onSelected: (action) => switch (action) {
+                _ImportAction.files => player.pickFiles(),
+                _ImportAction.folder => player.pickFolder(),
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: _ImportAction.files,
+                  child: const ListTile(
+                    leading: Icon(Icons.audio_file_outlined),
+                    title: Text('Добавить файлы'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                PopupMenuItem(
+                  value: _ImportAction.folder,
+                  child: const ListTile(
+                    leading: Icon(Icons.folder_open_outlined),
+                    title: Text('Добавить папку'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              ],
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
+                padding: EdgeInsets.symmetric(horizontal: wide ? 16 : 10),
+                decoration: BoxDecoration(
+                  color: _colors.primaryContainer,
+                  border: Border.all(color: _colors.outlineVariant),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.add_rounded, size: wide ? 21 : 18),
+                    const SizedBox(width: 6),
+                    Text('Добавить'),
+                    const Icon(Icons.arrow_drop_down_rounded, size: 20),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ],
+  );
+
+  Widget _paletteMenu(bool wide) {
+    final palette = widget.palette;
+    final radius = BorderRadius.circular(11);
+    return PopupMenuButton<PlayerPalette>(
+      tooltip: 'Тема: ${palette.label}',
+      initialValue: palette,
+      onSelected: widget.onPaletteSelected,
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 6),
+      popUpAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      borderRadius: radius,
+      color: _colors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(color: _colors.outlineVariant),
+      ),
+      itemBuilder: (context) => [
+        for (final option in PlayerPalette.values)
+          CheckedPopupMenuItem(
+            value: option,
+            checked: option == palette,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _PaletteSwatch(
+                  colors: option == PlayerPalette.system
+                      ? PlayerPalette.porcelain.theme.colorScheme
+                      : option.theme.colorScheme,
+                ),
+                const SizedBox(width: 9),
+                Flexible(child: Text(option.label)),
+              ],
+            ),
+          ),
+      ],
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+        padding: EdgeInsets.symmetric(horizontal: wide ? 12 : 6),
+        decoration: BoxDecoration(
+          border: Border.all(color: _colors.outlineVariant),
+          borderRadius: radius,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _PaletteSwatch(colors: _colors),
+            if (wide) ...[
+              const SizedBox(width: 8),
+              Text('Тема', style: TextStyle(color: _colors.onSurface)),
+            ],
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: wide ? 19 : 16,
+              color: _colors.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _error(String message) => MaterialBanner(
+    content: Text(message),
+    backgroundColor: _colors.surfaceContainerHigh,
+    leading: Icon(Icons.info_outline, color: _colors.error),
+    actions: [
+      TextButton(onPressed: player.clearError, child: const Text('Закрыть')),
+    ],
+  );
+
+  Widget _deckFrame(Widget child, {double radius = 16}) => Material(
+    color: _colors.surface,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(radius),
+      side: BorderSide(color: _colors.outlineVariant),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: child,
+  );
+
+  Widget _nowPlaying({
+    required bool shortcuts,
+    required bool wide,
+    required double artworkHeight,
+  }) {
+    final track = player.currentTrack;
+    final isPlaying = player.isPlaying;
+    final finished =
+        player.duration > Duration.zero && player.position >= player.duration;
+    final status = track == null
+        ? 'Добавьте музыку с устройства'
+        : isPlaying
+        ? 'Воспроизводится'
+        : finished
+        ? 'Трек завершён'
+        : 'На паузе';
+
+    return Padding(
+      padding: EdgeInsets.all(wide ? 14 : 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(11),
+            child: SizedBox(
+              height: artworkHeight,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  SignalArtwork(
+                    playing: isPlaying,
+                    level: player.audioLevel,
+                    shape: _signalShape,
+                    intensity: _signalIntensity,
+                  ),
+                  Positioned(
+                    bottom: 6,
+                    right: 8,
+                    child: Semantics(
+                      expanded: _signalSettingsOpen,
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: _colors.onSurface,
+                          backgroundColor: _colors.surface.withValues(
+                            alpha: .94,
+                          ),
+                          minimumSize: const Size(48, 48),
+                          side: BorderSide(color: _colors.outlineVariant),
+                        ),
+                        onPressed: () => setState(
+                          () => _signalSettingsOpen = !_signalSettingsOpen,
+                        ),
+                        icon: Icon(
+                          _signalSettingsOpen
+                              ? Icons.expand_less_rounded
+                              : Icons.tune_rounded,
+                          size: 18,
+                        ),
+                        label: const Text('Визуализация'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_signalSettingsOpen) _signalSettings(),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              wide ? 14 : 6,
+              wide ? 16 : 12,
+              wide ? 14 : 6,
+              0,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _trackName(track, wide: wide),
+                const SizedBox(height: 5),
+                Row(
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: isPlaying
+                            ? _colors.primary
+                            : _colors.onSurfaceVariant,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        status,
+                        style: TextStyle(
+                          color: isPlaying
+                              ? _colors.primary
+                              : _colors.onSurfaceVariant,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                SeekBar(
+                  key: ValueKey(player.currentTrack ?? player),
+                  position: player.position,
+                  duration: player.duration,
+                  onSeek: player.seek,
+                ),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: _showEqualizer,
+                    icon: const Icon(Icons.equalizer_rounded),
+                    label: const Text('Эквалайзер'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                      foregroundColor: _colors.onSurface,
+                      side: BorderSide(color: _colors.outlineVariant),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TransportControls(
+                  shortcuts: shortcuts,
+                  playing: isPlaying,
+                  onToggle: track != null ? player.togglePlayback : null,
+                  onPrevious: player.hasPrevious ? player.previous : null,
+                  onNext: player.hasNext ? player.next : null,
+                  repeat: player.repeatMode,
+                  onRepeat: player.cycleRepeatMode,
+                  shuffleEnabled: player.shuffleEnabled,
+                  onShuffle: player.toggleShuffle,
+                  volume: player.volume,
+                  onVolumeChanged: player.setVolume,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _signalSettings() => Padding(
+    padding: const EdgeInsets.fromLTRB(6, 12, 6, 0),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: _colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _colors.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Форма'),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 2,
+              children: [
+                for (final shape in SignalShape.values)
+                  ChoiceChip(
+                    label: Text(switch (shape) {
+                      SignalShape.orbit => 'Орбита',
+                      SignalShape.prism => 'Призма',
+                      SignalShape.wave => 'Волна',
+                    }),
+                    selected: _signalShape == shape,
+                    onSelected: (_) => setState(() => _signalShape = shape),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Expanded(child: Text('Сила пульсации')),
+                Text('${(_signalIntensity * 100).round()}%'),
+              ],
+            ),
+            Slider(
+              value: _signalIntensity,
+              divisions: 20,
+              semanticFormatterCallback: (value) =>
+                  'Сила пульсации, ${(value * 100).round()}%',
+              onChanged: (value) => setState(() => _signalIntensity = value),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Future<void> _showEqualizer() async {
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    if (narrow) {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: Colors.transparent,
+        builder: (context) => FractionallySizedBox(
+          heightFactor: .9,
+          child: EqualizerPanel(player: player),
+        ),
+      );
+    } else {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
+            child: EqualizerPanel(player: player),
+          ),
+        ),
+      );
+    }
+  }
+
+  Widget _trackName(Track? track, {required bool wide}) {
+    final title = track?.name ?? 'Нет треков';
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final titleWidget = Text(
+      title,
+      key: ValueKey(track),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: _colors.onSurface,
+        fontFamily: 'Tektur',
+        fontSize: wide ? 27 : 22,
+        fontVariations: wide ? null : const [FontVariation('wdth', 94)],
+        height: 1.16,
+        fontWeight: FontWeight.w600,
+        letterSpacing: wide ? -.2 : -.3,
+      ),
+    );
+    return Semantics(
+      label: title,
+      liveRegion: true,
+      excludeSemantics: true,
+      child: reducedMotion
+          ? titleWidget
+          : AnimatedSwitcher(
+              duration: const Duration(milliseconds: 170),
+              reverseDuration: const Duration(milliseconds: 115),
+              switchInCurve: const Cubic(.23, 1, .32, 1),
+              switchOutCurve: Curves.easeOut,
+              layoutBuilder: (current, previous) => Stack(
+                alignment: AlignmentDirectional.topStart,
+                children: [
+                  for (final child in previous)
+                    Positioned.fill(
+                      child: ClipRect(
+                        child: Align(
+                          alignment: AlignmentDirectional.topStart,
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ?current,
+                ],
+              ),
+              child: titleWidget,
+            ),
+    );
+  }
+
+  Widget _queue({double? height}) {
+    final tracks = player.tracks;
+    final query = normalizeQueueSearch(_queueSearch.text);
+    if (_queueMatchQuery != query || _queueMatchTrackCount != tracks.length) {
+      _queueMatchQuery = query;
+      _queueMatchTrackCount = tracks.length;
+      _queueMatches = query.isEmpty
+          ? const []
+          : queueSearchIndices(tracks, query);
+    }
+    final visibleCount = query.isEmpty ? tracks.length : _queueMatches.length;
+    Widget row(int visibleIndex) {
+      final index = query.isEmpty ? visibleIndex : _queueMatches[visibleIndex];
+      return _queueRow(index, tracks[index]);
+    }
+
+    final heading = Padding(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          Icon(Icons.queue_music_rounded, size: 23, color: _colors.secondary),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              'Очередь',
+              style: TextStyle(
+                color: _colors.onSurface,
+                fontFamily: 'Tektur',
+                fontSize: 19,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -.15,
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: _colors.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Semantics(
+              liveRegion: true,
+              label: query.isEmpty
+                  ? 'Треков в очереди: $visibleCount'
+                  : 'Найдено $visibleCount из ${tracks.length} треков',
+              excludeSemantics: true,
+              child: Text(
+                query.isEmpty
+                    ? '$visibleCount'
+                    : '$visibleCount/${tracks.length}',
+                style: TextStyle(
+                  color: _colors.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    final content = tracks.isEmpty
+        ? const _EmptyQueue()
+        : query.isNotEmpty && _queueMatches.isEmpty
+        ? const _NoQueueSearchResults()
+        : height == null
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(9, 9, 9, 12),
+            child: Column(
+              children: [
+                for (var index = 0; index < visibleCount; index++) row(index),
+              ],
+            ),
+          )
+        : Scrollbar(
+            controller: _queueScroll,
+            child: ListView.builder(
+              controller: _queueScroll,
+              padding: const EdgeInsets.fromLTRB(9, 9, 9, 12),
+              itemCount: visibleCount,
+              itemBuilder: (context, index) => row(index),
+            ),
+          );
+
+    return SizedBox(
+      height: height,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          heading,
+          Divider(height: 1, color: _colors.outlineVariant),
+          if (tracks.isNotEmpty) _queueSearchField(),
+          if (height == null) content else Expanded(child: content),
+        ],
+      ),
+    );
+  }
+
+  Widget _queueSearchField() => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 9, 12, 2),
+    child: CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): _clearQueueSearch,
+      },
+      child: TextField(
+        controller: _queueSearch,
+        focusNode: _queueSearchFocus,
+        onChanged: (_) => setState(() {}),
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          hintText: 'Поиск по трекам',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: _queueSearch.text.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'Очистить поиск',
+                  icon: const Icon(Icons.clear),
+                  onPressed: _clearQueueSearch,
+                ),
+          isDense: true,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+    ),
+  );
+
+  void _clearQueueSearch() {
+    if (_queueSearch.text.isNotEmpty) {
+      _queueSearch.clear();
+      setState(() {});
+    }
+    _queueSearchFocus.unfocus();
+  }
+
+  Widget _queueRow(int index, Track track) {
+    final selected = index == player.currentIndex;
+    final showPlaying = selected && player.isPlaying;
+    final tileShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(8),
+    );
+    return Semantics(
+      selected: selected,
+      child: Material(
+        color: selected ? _colors.primaryContainer : Colors.transparent,
+        shape: tileShape,
+        child: ListTile(
+          minTileHeight: 50,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+          leading: SizedBox(
+            width: 24,
+            child: selected
+                ? Icon(
+                    showPlaying
+                        ? Icons.graphic_eq_rounded
+                        : Icons.play_arrow_rounded,
+                    size: 20,
+                    color: _colors.onPrimaryContainer,
+                  )
+                : Center(
+                    child: Text(
+                      '${index + 1}',
+                      style: TextStyle(
+                        color: _colors.onSurfaceVariant,
+                        fontSize: 12,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+          ),
+          selected: selected,
+          selectedColor: _colors.onPrimaryContainer,
+          textColor: _colors.onSurface,
+          shape: tileShape,
+          title: Tooltip(
+            message: track.name,
+            excludeFromSemantics: true,
+            child: Text(
+              track.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          onTap: () => player.playTrack(index),
+        ),
+      ),
+    );
+  }
+}
+
+final _queueSearchSeparators = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
+
+String normalizeQueueSearch(String value) => value
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .replaceAll(_queueSearchSeparators, ' ')
+    .trim();
+
+List<int> queueSearchIndices(List<Track> tracks, String normalizedQuery) {
+  final words = normalizedQuery.split(' ');
+  return [
+    for (final (index, track) in tracks.indexed)
+      if (normalizedQuery.isEmpty ||
+          words.every(normalizeQueueSearch(track.name).contains))
+        index,
+  ];
+}
+
+class _NoQueueSearchResults extends StatelessWidget {
+  const _NoQueueSearchResults();
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Text(
+        'Ничего не найдено. Измените запрос или очистите поиск.',
+        textAlign: TextAlign.center,
+        style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      ),
+    ),
+  );
+}
+
+class _EmptyQueue extends StatelessWidget {
+  const _EmptyQueue();
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.music_note_outlined, size: 29, color: color),
+            const SizedBox(height: 10),
+            Text('Очередь пуста', style: TextStyle(color: color)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PaletteSwatch extends StatelessWidget {
+  const _PaletteSwatch({required this.colors});
+
+  final ColorScheme colors;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: SizedBox(
+      width: 24,
+      height: 14,
+      child: Stack(
+        children: [
+          Positioned(left: 10, child: _dot(colors.secondary)),
+          _dot(colors.primary),
+        ],
+      ),
+    ),
+  );
+
+  Widget _dot(Color color) => Container(
+    width: 14,
+    height: 14,
+    decoration: BoxDecoration(
+      color: color,
+      shape: BoxShape.circle,
+      border: Border.all(color: colors.surface),
+    ),
+  );
+}
