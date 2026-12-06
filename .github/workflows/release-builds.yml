@@ -1,0 +1,130 @@
+name: Release builds
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check tag against pubspec version
+        shell: pwsh
+        run: |
+          $pubspec = Get-Content cross_player/pubspec.yaml -Raw
+          if ($pubspec -notmatch '(?m)^version:\s*(\d+\.\d+\.\d+)(?:\+\d+)?\s*$') {
+            throw 'Could not read a semantic version from cross_player/pubspec.yaml.'
+          }
+          if ($env:RELEASE_TAG -cne "v$($Matches[1])") {
+            throw "Tag '$env:RELEASE_TAG' does not match pubspec version 'v$($Matches[1])'."
+          }
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: 3.47.9
+          channel: stable
+          cache: true
+          pub-cache: true
+
+      - name: Install Flutter dependencies
+        working-directory: cross_player
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Android SDK components
+        shell: pwsh
+        run: |
+          if (-not $env:ANDROID_HOME) {
+            throw 'ANDROID_HOME is not set on the runner.'
+          }
+          $sdkManager = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/sdkmanager.bat'
+          if (-not (Test-Path $sdkManager)) {
+            throw "Android SDK manager was not found: $sdkManager"
+          }
+          1..20 | ForEach-Object { 'y' } | & $sdkManager --licenses
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not accept Android SDK licenses.'
+          }
+          & $sdkManager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not install the Android SDK platform, build tools, or NDK.'
+          }
+
+      - name: Build Windows release
+        working-directory: cross_player
+        run: flutter build windows --release --no-tree-shake-icons
+
+      - name: Prepare Windows package
+        shell: pwsh
+        run: |
+          $release = 'cross_player/build/windows/x64/runner/Release'
+          $library = Join-Path $release 'flutter_soloud_plugin.dll'
+          if (-not (Test-Path $library)) {
+            throw "Windows audio library was not included in the build: $library"
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $visualStudio) { throw 'Visual Studio C++ tools were not found.' }
+          $redistributable = Get-ChildItem -Path "$visualStudio/VC/Redist/MSVC/14.*/x64/Microsoft.VC143.CRT" -Directory |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $redistributable) { throw 'The Visual C++ x64 redistributable was not found.' }
+          foreach ($runtime in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
+            Copy-Item -LiteralPath (Join-Path $redistributable.FullName $runtime) -Destination $release -Force
+          }
+
+      - name: Build Android release APK
+        working-directory: cross_player
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64
+
+      - name: Check Android native audio library
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $apk = 'cross_player/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk'
+          if (-not (Test-Path $apk)) {
+            throw "Android APK was not produced: $apk"
+          }
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($apk)
+          try {
+            if ($null -eq $archive.GetEntry('lib/arm64-v8a/libflutter_soloud_plugin.so')) {
+              throw 'The Android APK is missing lib/arm64-v8a/libflutter_soloud_plugin.so.'
+            }
+          }
+          finally {
+            $archive.Dispose()
+          }
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cross-player-windows-${{ env.RELEASE_TAG }}
+          path: cross_player/build/windows/x64/runner/Release/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cross-player-android-${{ env.RELEASE_TAG }}
+          path: cross_player/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
+          retention-days: 30
