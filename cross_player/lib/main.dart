@@ -77,7 +77,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   List<int> _queueMatches = const [];
   String _queueMatchQuery = '';
   int _queueMatchTrackCount = -1;
-  SignalShape _signalShape = SignalShape.fold;
+  SignalShape _signalShape = SignalShape.vortex;
   double _signalIntensity = .65;
   bool _signalSettingsOpen = false;
 
@@ -613,6 +613,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 for (final shape in SignalShape.values)
                   ChoiceChip(
                     label: Text(switch (shape) {
+                      SignalShape.vortex => 'Вихрь',
                       SignalShape.fold => 'Фальц',
                       SignalShape.orbit => 'Орбита',
                       SignalShape.prism => 'Призма',

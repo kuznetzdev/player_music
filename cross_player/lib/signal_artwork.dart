@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-enum SignalShape { fold, orbit, prism, wave }
+import 'vortex_artwork.dart';
+
+enum SignalShape { vortex, fold, orbit, prism, wave }
 
 class SignalArtwork extends StatefulWidget {
   const SignalArtwork({
@@ -33,9 +35,15 @@ class _SignalArtworkState extends State<SignalArtwork>
     vsync: this,
     duration: const Duration(milliseconds: 2600),
   );
-  late final _artworkMotion = Listenable.merge([_audioMotion, _travel]);
+  late final _pulse = AnimationController(
+    vsync: this,
+    value: 1,
+    duration: const Duration(milliseconds: 340),
+  );
+  late final _artworkMotion = Listenable.merge([_audioMotion, _travel, _pulse]);
   bool _reduceMotion = false;
-  double _foldEnvelope = 0;
+  double _onsetEnvelope = 0;
+  double _pulsePeak = 0;
 
   @override
   void initState() {
@@ -71,7 +79,8 @@ class _SignalArtworkState extends State<SignalArtwork>
     }
     if (oldWidget.shape != widget.shape) {
       _travel.stop();
-      _foldEnvelope = 0;
+      _pulse.value = 1;
+      _onsetEnvelope = 0;
     }
     if (oldWidget.shape != widget.shape ||
         oldWidget.playing != widget.playing ||
@@ -90,30 +99,36 @@ class _SignalArtworkState extends State<SignalArtwork>
     final target = active
         ? math.sqrt(raw) * intensity * (.45 + .55 * intensity)
         : 0.0;
+    final vortex = widget.shape == SignalShape.vortex;
+    final onset = active && raw > _onsetEnvelope * 1.28 + .018;
+    _onsetEnvelope = active ? _onsetEnvelope + (raw - _onsetEnvelope) * .18 : 0;
     if (widget.shape == SignalShape.fold) {
       if (!motionEnabled) {
-        _foldEnvelope = 0;
         if (_travel.isAnimating) _travel.stop();
-      } else if (raw <= .004) {
-        _foldEnvelope = 0;
-      } else {
-        final onset = raw > _foldEnvelope * 1.28 + .018;
-        if (onset && !_travel.isAnimating) {
-          _travel.value = 0;
-          _travel.animateTo(
-            1,
-            duration: const Duration(milliseconds: 500),
-            curve: Curves.easeOutCubic,
-          );
-        }
-        _foldEnvelope += (raw - _foldEnvelope) * .18;
+      } else if (onset && !_travel.isAnimating) {
+        _travel.value = 0;
+        _travel.animateTo(
+          1,
+          duration: const Duration(milliseconds: 500),
+          curve: Curves.easeOutCubic,
+        );
       }
     } else {
-      _foldEnvelope = 0;
-      if (motionEnabled && !_travel.isAnimating) {
-        _travel.repeat();
-      } else if (!motionEnabled && _travel.isAnimating) {
+      final traveling = motionEnabled && (!vortex || active);
+      if (traveling && !_travel.isAnimating) {
+        _travel.repeat(
+          period: vortex ? const Duration(milliseconds: 1840) : null,
+        );
+      } else if (!traveling && _travel.isAnimating) {
         _travel.stop();
+      }
+    }
+    if (vortex) {
+      if (!motionEnabled && _pulse.value != 1) {
+        _pulse.value = 1;
+      } else if (onset && !_pulse.isAnimating) {
+        _pulsePeak = math.sqrt(raw);
+        _pulse.forward(from: 0);
       }
     }
     if ((_audioMotion.value - target).abs() < .001 &&
@@ -130,9 +145,22 @@ class _SignalArtworkState extends State<SignalArtwork>
   @override
   void dispose() {
     widget.level?.removeListener(_levelChanged);
+    _pulse.dispose();
     _travel.dispose();
     _audioMotion.dispose();
     super.dispose();
+  }
+
+  double get _accentStrength {
+    if (widget.shape != SignalShape.vortex || !_pulse.isAnimating) return 0;
+    final progress = _pulse.value;
+    final attack = (progress / .13).clamp(0.0, 1.0);
+    final decay = ((1 - progress) / .87).clamp(0.0, 1.0);
+    return attack *
+        decay *
+        decay *
+        _pulsePeak *
+        widget.intensity.clamp(0.0, 1.0);
   }
 
   @override
@@ -162,6 +190,7 @@ class _SignalArtworkState extends State<SignalArtwork>
                   shape: widget.shape,
                   audioLevel: _audioMotion.value,
                   phase: _travel.value,
+                  accentStrength: _accentStrength,
                   palette: palette,
                 ),
               ),
@@ -196,11 +225,13 @@ class SignalArtworkPainter extends CustomPainter {
     required this.audioLevel,
     required this.phase,
     required this.palette,
+    this.accentStrength = 0,
   });
 
   final SignalShape shape;
   final double audioLevel;
   final double phase;
+  final double accentStrength;
   final SignalArtworkPalette palette;
 
   double get foldDepth => .1 + audioLevel.clamp(0.0, 1.0).toDouble() * .42;
@@ -217,6 +248,19 @@ class SignalArtworkPainter extends CustomPainter {
 
     canvas.drawRect(rect, Paint()..color = palette.background);
     switch (shape) {
+      case SignalShape.vortex:
+        paintVortex(
+          canvas,
+          size,
+          phase: phase,
+          energy: energy,
+          accentStrength: accentStrength,
+          background: palette.background,
+          primary: primary,
+          secondary: secondary,
+          accent: accent,
+          foreground: palette.foreground,
+        );
       case SignalShape.fold:
         _drawFold(canvas, size, center, phase, primary, secondary);
       case SignalShape.orbit:
@@ -689,5 +733,6 @@ class SignalArtworkPainter extends CustomPainter {
       shape != oldDelegate.shape ||
       audioLevel != oldDelegate.audioLevel ||
       phase != oldDelegate.phase ||
+      accentStrength != oldDelegate.accentStrength ||
       palette != oldDelegate.palette;
 }

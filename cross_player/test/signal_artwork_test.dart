@@ -3,6 +3,74 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Vortex travels through sustained audio and opens on accents', (
+    tester,
+  ) async {
+    final level = ValueNotifier(0.0);
+    addTearDown(level.dispose);
+
+    Future<void> show({
+      bool playing = true,
+      bool reduceMotion = false,
+      double intensity = 1,
+    }) => tester.pumpWidget(
+      MediaQuery(
+        data: MediaQueryData(disableAnimations: reduceMotion),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: SizedBox(
+            width: 360,
+            height: 180,
+            child: SignalArtwork(
+              playing: playing,
+              level: level,
+              shape: SignalShape.vortex,
+              intensity: intensity,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    SignalArtworkPainter painter() =>
+        tester.widget<CustomPaint>(find.byType(CustomPaint)).painter!
+            as SignalArtworkPainter;
+
+    await show();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(painter().phase, 0);
+
+    for (var sample = 0; sample < 24; sample++) {
+      level.value = sample.isEven ? .19 : .21;
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(painter().accentStrength, 0);
+    final steadyPhase = painter().phase;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(painter().phase, greaterThan(steadyPhase));
+
+    level.value = .8;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 48));
+    expect(painter().accentStrength, greaterThan(.75));
+    await show(playing: false);
+    final pausedPhase = painter().phase;
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(painter().phase, pausedPhase);
+    expect(painter().accentStrength, 0);
+
+    await show(reduceMotion: true);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(painter().phase, pausedPhase);
+    expect(painter().audioLevel, 0);
+    expect(painter().accentStrength, 0);
+
+    await show(intensity: 0);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(painter().phase, pausedPhase);
+    expect(painter().accentStrength, 0);
+  });
+
   testWidgets('Audio level drives a moving contour light', (tester) async {
     final level = ValueNotifier(0.0);
     addTearDown(level.dispose);

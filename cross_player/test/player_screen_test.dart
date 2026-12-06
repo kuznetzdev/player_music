@@ -15,15 +15,15 @@ void main() {
     SignalArtwork artwork() =>
         tester.widget<SignalArtwork>(find.byType(SignalArtwork));
 
-    expect(artwork().shape, SignalShape.fold);
+    expect(artwork().shape, SignalShape.vortex);
     await tester.tap(find.widgetWithText(TextButton, 'Визуализация'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ChoiceChip, 'Призма'));
     await tester.pumpAndSettle();
     expect(artwork().shape, SignalShape.prism);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Фальц'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Вихрь'));
     await tester.pumpAndSettle();
-    expect(artwork().shape, SignalShape.fold);
+    expect(artwork().shape, SignalShape.vortex);
 
     final pulse = find.byWidgetPredicate(
       (widget) => widget is Slider && widget.divisions == 20,
