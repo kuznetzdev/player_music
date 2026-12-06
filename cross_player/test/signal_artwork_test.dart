@@ -66,7 +66,7 @@ void main() {
     final silentPhase = painter().phase;
     await tester.pump(const Duration(milliseconds: 300));
     expect(painter().audioLevel, 0);
-    expect(painter().phase, closeTo(silentPhase, .001));
+    expect(painter().phase, greaterThan(silentPhase));
 
     level.value = 1;
     await tester.pump();
@@ -123,5 +123,30 @@ void main() {
               as SignalArtworkPainter;
       expect(painter.shape, shape);
     }
+  });
+
+  testWidgets('Wave light keeps moving in one direction', (tester) async {
+    final level = ValueNotifier(1.0);
+    addTearDown(level.dispose);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 360,
+          height: 180,
+          child: SignalArtwork(
+            playing: true,
+            level: level,
+            shape: SignalShape.wave,
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump(const Duration(milliseconds: 2000));
+    final painter =
+        tester.widget<CustomPaint>(find.byType(CustomPaint).first).painter!
+            as SignalArtworkPainter;
+    expect(painter.phase, greaterThan(.5));
   });
 }

@@ -67,9 +67,9 @@ class SoLoudAudioOutput implements AudioOutput {
 
   @override
   Future<void> stop() async {
-    final handle = _handle;
-    if (handle != null && _soloud.getIsValidVoiceHandle(handle)) {
-      await _soloud.stop(handle);
+    final source = _source;
+    if (source != null && _soloud.isInitialized) {
+      _soloud.stopAudioSource(source);
     }
     _handle = null;
     _wave = null;

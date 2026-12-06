@@ -450,7 +450,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final isPlaying = player.isPlaying;
     final finished =
         player.duration > Duration.zero && player.position >= player.duration;
-    final status = track == null
+    final status = player.requestedTrackIndex != null
+        ? 'Открывается выбранный трек'
+        : track == null
         ? 'Добавьте музыку с устройства'
         : isPlaying
         ? 'Воспроизводится'
@@ -668,50 +670,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _trackName(Track? track, {required bool wide}) {
     final title = track?.name ?? 'Нет треков';
-    final reducedMotion = MediaQuery.disableAnimationsOf(context);
-    final titleWidget = Text(
-      title,
-      key: ValueKey(track),
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: _colors.onSurface,
-        fontFamily: 'Tektur',
-        fontSize: wide ? 27 : 22,
-        fontVariations: wide ? null : const [FontVariation('wdth', 94)],
-        height: 1.16,
-        fontWeight: FontWeight.w600,
-        letterSpacing: wide ? -.2 : -.3,
-      ),
-    );
     return Semantics(
       label: title,
       liveRegion: true,
       excludeSemantics: true,
-      child: reducedMotion
-          ? titleWidget
-          : AnimatedSwitcher(
-              duration: const Duration(milliseconds: 170),
-              reverseDuration: const Duration(milliseconds: 115),
-              switchInCurve: const Cubic(.23, 1, .32, 1),
-              switchOutCurve: Curves.easeOut,
-              layoutBuilder: (current, previous) => Stack(
-                alignment: AlignmentDirectional.topStart,
-                children: [
-                  for (final child in previous)
-                    Positioned.fill(
-                      child: ClipRect(
-                        child: Align(
-                          alignment: AlignmentDirectional.topStart,
-                          child: child,
-                        ),
-                      ),
-                    ),
-                  ?current,
-                ],
-              ),
-              child: titleWidget,
-            ),
+      child: Text(
+        title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: _colors.onSurface,
+          fontFamily: 'Tektur',
+          fontSize: wide ? 27 : 22,
+          fontVariations: wide ? null : const [FontVariation('wdth', 94)],
+          height: 1.16,
+          fontWeight: FontWeight.w600,
+          letterSpacing: wide ? -.2 : -.3,
+        ),
+      ),
     );
   }
 
@@ -851,21 +827,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _queueRow(int index, Track track) {
     final selected = index == player.currentIndex;
+    final pending = index == player.requestedTrackIndex;
     final showPlaying = selected && player.isPlaying;
     final tileShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(8),
     );
     return Semantics(
-      selected: selected,
+      selected: selected || pending,
+      value: pending ? 'Открывается' : null,
       child: Material(
-        color: selected ? _colors.primaryContainer : Colors.transparent,
+        color: pending
+            ? _colors.secondaryContainer
+            : selected
+            ? _colors.primaryContainer
+            : Colors.transparent,
         shape: tileShape,
         child: ListTile(
           minTileHeight: 50,
           contentPadding: const EdgeInsets.symmetric(horizontal: 10),
           leading: SizedBox(
             width: 24,
-            child: selected
+            child: pending
+                ? Icon(
+                    Icons.more_horiz_rounded,
+                    size: 20,
+                    color: _colors.onSecondaryContainer,
+                  )
+                : selected
                 ? Icon(
                     showPlaying
                         ? Icons.graphic_eq_rounded
@@ -884,8 +872,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ),
           ),
-          selected: selected,
-          selectedColor: _colors.onPrimaryContainer,
+          selected: selected || pending,
+          selectedColor: pending
+              ? _colors.onSecondaryContainer
+              : _colors.onPrimaryContainer,
           textColor: _colors.onSurface,
           shape: tileShape,
           title: Tooltip(

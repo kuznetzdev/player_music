@@ -213,6 +213,71 @@ void main() {
     expect(audio.sources.length, before);
   });
 
+  test(
+    'rapid track selections expose and play only the latest request',
+    () async {
+      final audio = FakeAudioOutput();
+      final player = PlayerController(audioOutput: audio);
+      picker.files = [
+        file('one.mp3', '/one.mp3'),
+        file('two.mp3', '/two.mp3'),
+        file('three.mp3', '/three.mp3'),
+      ];
+      await player.pickFiles();
+
+      final before = audio.sources.length;
+      final gate = audio.stopGate = Completer<void>();
+      final second = player.playTrack(1);
+      await Future<void>.delayed(Duration.zero);
+      final third = player.playTrack(2);
+
+      expect(player.currentIndex, 0);
+      expect(player.requestedTrackIndex, 2);
+      gate.complete();
+      await Future.wait([second, third]);
+
+      expect(audio.sources.skip(before), [nativePath('/three.mp3')]);
+      expect(player.currentIndex, 2);
+      expect(player.requestedTrackIndex, isNull);
+      expect(player.isPlaying, isTrue);
+      player.dispose();
+    },
+  );
+
+  test(
+    'superseded stop clears playback state and failed selection can retry',
+    () async {
+      final audio = FakeAudioOutput();
+      final player = PlayerController(audioOutput: audio);
+      picker.files = [
+        file('one.mp3', '/one.mp3'),
+        file('two.mp3', '/two.mp3'),
+        file('three.mp3', '/three.mp3'),
+      ];
+      await player.pickFiles();
+
+      final gate = audio.stopGate = Completer<void>();
+      final second = player.playTrack(1);
+      await Future<void>.delayed(Duration.zero);
+      final third = player.playTrack(2);
+      audio.failPlay = true;
+      gate.complete();
+      await Future.wait([second, third]);
+      audio.stopGate = null;
+
+      expect(player.currentIndex, 0);
+      expect(player.requestedTrackIndex, isNull);
+      expect(player.isPlaying, isFalse);
+      expect(audio.active, isFalse);
+
+      audio.failPlay = false;
+      await player.playTrack(2);
+      expect(player.currentIndex, 2);
+      expect(player.isPlaying, isTrue);
+      player.dispose();
+    },
+  );
+
   test('old completion does not advance a manually selected track', () async {
     final audio = FakeAudioOutput();
     final player = PlayerController(audioOutput: audio);

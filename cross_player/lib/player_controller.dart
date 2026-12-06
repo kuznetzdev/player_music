@@ -33,6 +33,8 @@ class PlayerController extends ChangeNotifier {
   Timer? _pollTimer;
   Timer? _positionTimer;
   int _playbackRevision = 0;
+  int _selectionRevision = 0;
+  int? _requestedTrackIndex;
   bool _polling = false;
   bool _initialized = false;
   bool _completionScheduled = false;
@@ -46,6 +48,7 @@ class PlayerController extends ChangeNotifier {
 
   late final List<Track> tracks = UnmodifiableListView(_tracks);
   int currentIndex = -1;
+  int? get requestedTrackIndex => _requestedTrackIndex;
   Track? get currentTrack => currentIndex >= 0 && currentIndex < _tracks.length
       ? _tracks[currentIndex]
       : null;
@@ -122,7 +125,22 @@ class PlayerController extends ChangeNotifier {
   String _pathKey(String path) =>
       Platform.isWindows ? path.toLowerCase() : path;
 
-  Future<void> playTrack(int index) => _run(() => _playTrack(index));
+  Future<void> playTrack(int index) {
+    if (index < 0 || index >= _tracks.length) return Future.value();
+    final revision = ++_selectionRevision;
+    _requestedTrackIndex = index;
+    _notify();
+    return _run(() async {
+      try {
+        await _playTrack(index, selectionRevision: revision);
+      } finally {
+        if (revision == _selectionRevision) {
+          _requestedTrackIndex = null;
+          _notify();
+        }
+      }
+    });
+  }
 
   void cycleRepeatMode() {
     _repeatMode = switch (_repeatMode) {
@@ -192,9 +210,12 @@ class PlayerController extends ChangeNotifier {
     });
   }
 
-  Future<void> _playTrack(int index) async {
+  Future<void> _playTrack(int index, {int? selectionRevision}) async {
     if (index < 0 || index >= _tracks.length) return;
+    final revision = selectionRevision ?? _selectionRevision;
+    if (revision != _selectionRevision) return;
     await _ensureAudio();
+    if (_disposed || revision != _selectionRevision) return;
     await _audio.stop();
     if (_disposed) return;
     _playbackRevision++;
@@ -202,6 +223,18 @@ class PlayerController extends ChangeNotifier {
     _stopPolling();
     _setAudioLevel(0);
     isPlaying = false;
+    position = Duration.zero;
+    duration = Duration.zero;
+    _notify();
+    if (_disposed || revision != _selectionRevision) return;
+    final track = _tracks[index];
+    final path = await resolveMusicPath(track.path, track.name);
+    if (_disposed || revision != _selectionRevision) return;
+    final newDuration = await _audio.play(path);
+    if (_disposed || revision != _selectionRevision) {
+      await _audio.stop();
+      return;
+    }
     currentIndex = index;
     if (_shuffleEnabled) {
       var cursor = _shuffleOrder.indexOf(index);
@@ -214,13 +247,8 @@ class PlayerController extends ChangeNotifier {
       }
       _shuffleCursor = cursor;
     }
+    duration = newDuration;
     position = Duration.zero;
-    duration = Duration.zero;
-    _notify();
-    final track = _tracks[index];
-    final path = await resolveMusicPath(track.path, track.name);
-    duration = await _audio.play(path);
-    if (_disposed) return;
     isPlaying = true;
     _startPolling();
     _notify();
@@ -248,10 +276,16 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> next() => _move(1);
 
-  Future<void> _move(int offset) => _run(() async {
-    final index = _neighbor(offset);
-    if (index != null) await _playTrack(index);
-  });
+  Future<void> _move(int offset) {
+    final revision = _selectionRevision;
+    return _run(() async {
+      if (revision != _selectionRevision) return;
+      final index = _neighbor(offset);
+      if (index != null) {
+        await _playTrack(index, selectionRevision: revision);
+      }
+    });
+  }
 
   int? _neighbor(int offset) {
     if (currentIndex < 0) return null;
@@ -335,6 +369,7 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> _completeTrack(int revision) async {
     if (revision != _playbackRevision ||
+        _requestedTrackIndex != null ||
         _audio.hasActiveVoice ||
         currentTrack == null) {
       return;

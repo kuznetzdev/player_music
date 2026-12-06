@@ -31,7 +31,7 @@ class _SignalArtworkState extends State<SignalArtwork>
   );
   late final _travel = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1750),
+    duration: const Duration(milliseconds: 2600),
   );
   late final _artworkMotion = Listenable.merge([_audioMotion, _travel]);
   bool _reduceMotion = false;
@@ -67,9 +67,6 @@ class _SignalArtworkState extends State<SignalArtwork>
     if (widget.intensity <= 0) {
       _audioMotion.value = 0;
       _travel.stop();
-    } else if (oldWidget.shape != widget.shape && _travel.isAnimating) {
-      _travel.stop();
-      _travel.repeat(reverse: widget.shape == SignalShape.wave);
     }
     if (oldWidget.playing != widget.playing ||
         oldWidget.intensity != widget.intensity ||
@@ -82,14 +79,14 @@ class _SignalArtworkState extends State<SignalArtwork>
     final value = widget.level?.value ?? 0;
     final raw = value.isFinite ? value.clamp(0.0, 1.0) : 0.0;
     final intensity = widget.intensity.clamp(0.0, 1.0);
-    final active =
-        !_reduceMotion && widget.playing && intensity > 0 && raw > .004;
+    final motionEnabled = !_reduceMotion && widget.playing && intensity > 0;
+    final active = motionEnabled && raw > .004;
     final target = active
         ? math.sqrt(raw) * intensity * (.45 + .55 * intensity)
         : 0.0;
-    if (active && !_travel.isAnimating) {
-      _travel.repeat(reverse: widget.shape == SignalShape.wave);
-    } else if (!active && _travel.isAnimating) {
+    if (motionEnabled && !_travel.isAnimating) {
+      _travel.repeat();
+    } else if (!motionEnabled && _travel.isAnimating) {
       _travel.stop();
     }
     if ((_audioMotion.value - target).abs() < .001 &&
@@ -500,8 +497,10 @@ class SignalArtworkPainter extends CustomPainter {
     if (metric == null || metric.length == 0) return;
 
     final length = metric.length;
-    final head = phase.clamp(0.0, 1.0) * length;
     final trailLength = length * (.12 + energy * .08);
+    final head =
+        phase.clamp(0.0, 1.0) *
+        (metric.isClosed ? length : length + trailLength);
     final start = head - trailLength;
     final trailPaint = Paint()
       ..color = color.withValues(alpha: .1 + energy * .68)
@@ -512,21 +511,32 @@ class SignalArtworkPainter extends CustomPainter {
       canvas.drawPath(metric.extractPath(0, head), trailPaint);
       canvas.drawPath(metric.extractPath(length + start, length), trailPaint);
     } else {
-      canvas.drawPath(metric.extractPath(math.max(0, start), head), trailPaint);
+      canvas.drawPath(
+        metric.extractPath(math.max(0, start), math.min(head, length)),
+        trailPaint,
+      );
     }
 
-    final tangent = metric.getTangentForOffset(math.min(head, length));
+    final headOpacity = metric.isClosed
+        ? 1.0
+        : (math.min(head, length - head) / (length * .08)).clamp(0.0, 1.0);
+    if (headOpacity == 0) return;
+    final tangent = metric.getTangentForOffset(head);
     if (tangent == null) return;
     final point = tangent.position;
     canvas.drawCircle(
       point,
       2.2 + energy * 2.4,
-      Paint()..color = color.withValues(alpha: .08 + energy * .26),
+      Paint()
+        ..color = color.withValues(alpha: (.08 + energy * .26) * headOpacity),
     );
     canvas.drawCircle(
       point,
       1.2 + energy * 1.1,
-      Paint()..color = Colors.white.withValues(alpha: .12 + energy * .82),
+      Paint()
+        ..color = Colors.white.withValues(
+          alpha: (.12 + energy * .82) * headOpacity,
+        ),
     );
   }
 
