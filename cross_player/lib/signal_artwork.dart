@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-enum SignalShape { orbit, prism, wave }
+enum SignalShape { fold, orbit, prism, wave }
 
 class SignalArtwork extends StatefulWidget {
   const SignalArtwork({
@@ -35,6 +35,7 @@ class _SignalArtworkState extends State<SignalArtwork>
   );
   late final _artworkMotion = Listenable.merge([_audioMotion, _travel]);
   bool _reduceMotion = false;
+  double _foldEnvelope = 0;
 
   @override
   void initState() {
@@ -68,7 +69,12 @@ class _SignalArtworkState extends State<SignalArtwork>
       _audioMotion.value = 0;
       _travel.stop();
     }
-    if (oldWidget.playing != widget.playing ||
+    if (oldWidget.shape != widget.shape) {
+      _travel.stop();
+      _foldEnvelope = 0;
+    }
+    if (oldWidget.shape != widget.shape ||
+        oldWidget.playing != widget.playing ||
         oldWidget.intensity != widget.intensity ||
         oldWidget.level != widget.level) {
       _levelChanged();
@@ -84,10 +90,31 @@ class _SignalArtworkState extends State<SignalArtwork>
     final target = active
         ? math.sqrt(raw) * intensity * (.45 + .55 * intensity)
         : 0.0;
-    if (motionEnabled && !_travel.isAnimating) {
-      _travel.repeat();
-    } else if (!motionEnabled && _travel.isAnimating) {
-      _travel.stop();
+    if (widget.shape == SignalShape.fold) {
+      if (!motionEnabled) {
+        _foldEnvelope = 0;
+        if (_travel.isAnimating) _travel.stop();
+      } else if (raw <= .004) {
+        _foldEnvelope = 0;
+      } else {
+        final onset = raw > _foldEnvelope * 1.28 + .018;
+        if (onset && !_travel.isAnimating) {
+          _travel.value = 0;
+          _travel.animateTo(
+            1,
+            duration: const Duration(milliseconds: 500),
+            curve: Curves.easeOutCubic,
+          );
+        }
+        _foldEnvelope += (raw - _foldEnvelope) * .18;
+      }
+    } else {
+      _foldEnvelope = 0;
+      if (motionEnabled && !_travel.isAnimating) {
+        _travel.repeat();
+      } else if (!motionEnabled && _travel.isAnimating) {
+        _travel.stop();
+      }
     }
     if ((_audioMotion.value - target).abs() < .001 &&
         !_audioMotion.isAnimating) {
@@ -176,6 +203,8 @@ class SignalArtworkPainter extends CustomPainter {
   final double phase;
   final SignalArtworkPalette palette;
 
+  double get foldDepth => .1 + audioLevel.clamp(0.0, 1.0).toDouble() * .42;
+
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
@@ -187,11 +216,12 @@ class SignalArtworkPainter extends CustomPainter {
     final accent = palette.accent;
 
     canvas.drawRect(rect, Paint()..color = palette.background);
-    _drawFrame(canvas, size, center, radius, primary);
-    _drawAura(canvas, center, radius, energy, accent, secondary);
-
     switch (shape) {
+      case SignalShape.fold:
+        _drawFold(canvas, size, center, phase, primary, secondary);
       case SignalShape.orbit:
+        _drawFrame(canvas, size, center, radius, primary);
+        _drawAura(canvas, center, radius, energy, accent, secondary);
         _drawOrbit(
           canvas,
           center,
@@ -203,6 +233,8 @@ class SignalArtworkPainter extends CustomPainter {
           accent,
         );
       case SignalShape.prism:
+        _drawFrame(canvas, size, center, radius, primary);
+        _drawAura(canvas, center, radius, energy, accent, secondary);
         _drawPrism(
           canvas,
           center,
@@ -214,6 +246,8 @@ class SignalArtworkPainter extends CustomPainter {
           accent,
         );
       case SignalShape.wave:
+        _drawFrame(canvas, size, center, radius, primary);
+        _drawAura(canvas, center, radius, energy, accent, secondary);
         _drawWave(
           canvas,
           center,
@@ -225,6 +259,116 @@ class SignalArtworkPainter extends CustomPainter {
           accent,
         );
     }
+  }
+
+  void _drawFold(
+    Canvas canvas,
+    Size size,
+    Offset center,
+    double phase,
+    Color primary,
+    Color secondary,
+  ) {
+    final height = math.min(size.height * .72, size.width * 1.18);
+    final width = math.min(height * .39, size.width * .3);
+    final depth = width * foldDepth;
+    final top = center.dy - height * .5;
+    final bottom = center.dy + height * .5;
+    final foldY = center.dy + height * (.3 * phase.clamp(0.0, 1.0) - .15);
+    final topLeft = Offset(center.dx - width * .42, top + height * .035);
+    final topRight = Offset(center.dx + width * .42, top - height * .035);
+    final leftCrease = Offset(center.dx - width * .5, foldY - depth * .12);
+    final rightCrease = Offset(
+      center.dx + width * .5 + depth,
+      foldY + depth * .12,
+    );
+    final bottomLeft = Offset(
+      center.dx - width * .42 - depth * .5,
+      bottom - height * .035,
+    );
+    final bottomRight = Offset(
+      center.dx + width * .42 + depth * .18,
+      bottom + height * .035,
+    );
+    final silhouette = Path()
+      ..moveTo(topLeft.dx, topLeft.dy)
+      ..lineTo(topRight.dx, topRight.dy)
+      ..lineTo(rightCrease.dx, rightCrease.dy)
+      ..lineTo(bottomRight.dx, bottomRight.dy)
+      ..lineTo(bottomLeft.dx, bottomLeft.dy)
+      ..lineTo(leftCrease.dx, leftCrease.dy)
+      ..close();
+    final upper = Path()
+      ..moveTo(topLeft.dx, topLeft.dy)
+      ..lineTo(topRight.dx, topRight.dy)
+      ..lineTo(rightCrease.dx, rightCrease.dy)
+      ..lineTo(leftCrease.dx, leftCrease.dy)
+      ..close();
+    final lower = Path()
+      ..moveTo(leftCrease.dx, leftCrease.dy)
+      ..lineTo(rightCrease.dx, rightCrease.dy)
+      ..lineTo(bottomRight.dx, bottomRight.dy)
+      ..lineTo(bottomLeft.dx, bottomLeft.dy)
+      ..close();
+
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    canvas.clipPath(silhouette);
+    canvas.drawPath(
+      upper,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.lerp(primary, palette.foreground, .3)!,
+            Color.lerp(primary, palette.background, .28)!,
+          ],
+        ).createShader(upper.getBounds()),
+    );
+    canvas.drawPath(
+      lower,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: [
+            Color.lerp(secondary, palette.foreground, .24)!,
+            Color.lerp(secondary, palette.background, .46)!,
+          ],
+        ).createShader(lower.getBounds()),
+    );
+
+    final edge = Paint()
+      ..color = palette.foreground.withValues(alpha: .48)
+      ..strokeWidth = 1
+      ..strokeJoin = StrokeJoin.bevel
+      ..style = PaintingStyle.stroke;
+    canvas.drawPath(silhouette, edge);
+    canvas.drawLine(
+      leftCrease,
+      rightCrease,
+      Paint()
+        ..color = palette.background.withValues(alpha: .68)
+        ..strokeWidth = 2.4
+        ..strokeCap = StrokeCap.square,
+    );
+    canvas.drawLine(
+      leftCrease.translate(0, -1),
+      rightCrease.translate(0, -1),
+      Paint()
+        ..color = palette.foreground.withValues(alpha: .64)
+        ..strokeWidth = 1
+        ..strokeCap = StrokeCap.square,
+    );
+    canvas.drawLine(
+      topLeft.translate(1, 0),
+      leftCrease.translate(1, 0),
+      Paint()
+        ..color = palette.foreground.withValues(alpha: .36)
+        ..strokeWidth = .8,
+    );
+    canvas.restore();
   }
 
   void _drawFrame(

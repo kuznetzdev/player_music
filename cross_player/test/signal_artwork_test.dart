@@ -103,7 +103,56 @@ void main() {
     expect(movingPhase, greaterThan(0));
   });
 
-  testWidgets('All three signal shapes are selectable', (tester) async {
+  testWidgets('Fold stays still in silence and deepens with audio', (
+    tester,
+  ) async {
+    final level = ValueNotifier(0.0);
+    addTearDown(level.dispose);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 140,
+          height: 160,
+          child: SignalArtwork(
+            playing: true,
+            level: level,
+            shape: SignalShape.fold,
+          ),
+        ),
+      ),
+    );
+
+    SignalArtworkPainter painter() =>
+        tester.widget<CustomPaint>(find.byType(CustomPaint).first).painter!
+            as SignalArtworkPainter;
+
+    expect(painter().shape, SignalShape.fold);
+    expect(painter().audioLevel, 0);
+    final quietDepth = painter().foldDepth;
+    final stillPhase = painter().phase;
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(painter().phase, closeTo(stillPhase, .001));
+
+    level.value = 1;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(painter().audioLevel, greaterThan(.45));
+    expect(painter().foldDepth, greaterThan(quietDepth));
+    expect(painter().phase, greaterThan(stillPhase));
+
+    await tester.pump(const Duration(milliseconds: 3000));
+    expect(painter().phase, closeTo(1, .001));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(painter().phase, closeTo(1, .001));
+
+    level.value = 0;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(painter().foldDepth, closeTo(quietDepth, .001));
+  });
+
+  testWidgets('All signal shapes are selectable', (tester) async {
     for (final shape in SignalShape.values) {
       await tester.pumpWidget(
         MediaQuery(
@@ -124,6 +173,117 @@ void main() {
       expect(painter.shape, shape);
     }
   });
+
+  testWidgets('Fold relaunches on a rising accent over audible audio', (
+    tester,
+  ) async {
+    final level = ValueNotifier(.2);
+    addTearDown(level.dispose);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 140,
+          height: 160,
+          child: SignalArtwork(
+            playing: true,
+            level: level,
+            shape: SignalShape.fold,
+          ),
+        ),
+      ),
+    );
+
+    SignalArtworkPainter painter() =>
+        tester.widget<CustomPaint>(find.byType(CustomPaint).first).painter!
+            as SignalArtworkPainter;
+
+    for (var sample = 0; sample < 30; sample++) {
+      level.value = sample.isEven ? .19 : .21;
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(painter().phase, closeTo(1, .001));
+
+    level.value = .6;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final secondAccentPhase = painter().phase;
+    expect(secondAccentPhase, greaterThan(0));
+    expect(secondAccentPhase, lessThan(1));
+
+    level.value = .7;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(painter().phase, greaterThan(secondAccentPhase));
+  });
+
+  testWidgets(
+    'Fold honors pause, intensity, reduced motion, and shape changes',
+    (tester) async {
+      final level = ValueNotifier(1.0);
+      addTearDown(level.dispose);
+
+      Future<void> show({
+        bool playing = true,
+        double intensity = .65,
+        bool reduceMotion = false,
+        SignalShape shape = SignalShape.fold,
+      }) => tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(disableAnimations: reduceMotion),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: SizedBox(
+              width: 140,
+              height: 160,
+              child: SignalArtwork(
+                playing: playing,
+                level: level,
+                intensity: intensity,
+                shape: shape,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      SignalArtworkPainter painter() =>
+          tester.widget<CustomPaint>(find.byType(CustomPaint).first).painter!
+              as SignalArtworkPainter;
+
+      await show();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(painter().audioLevel, greaterThan(.4));
+      expect(painter().phase, greaterThan(0));
+
+      await show(playing: false);
+      final pausedPhase = painter().phase;
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(painter().phase, closeTo(pausedPhase, .001));
+      expect(painter().audioLevel, 0);
+
+      await show(intensity: 0);
+      final zeroIntensityPhase = painter().phase;
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(painter().phase, closeTo(zeroIntensityPhase, .001));
+      expect(painter().audioLevel, 0);
+
+      await show(reduceMotion: true);
+      final reducedPhase = painter().phase;
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(painter().phase, closeTo(reducedPhase, .001));
+      expect(painter().audioLevel, 0);
+
+      await show(shape: SignalShape.wave);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(painter().phase, greaterThan(0));
+
+      await show(shape: SignalShape.fold);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(painter().phase, greaterThan(0));
+      expect(painter().phase, lessThan(1));
+    },
+  );
 
   testWidgets('Wave light keeps moving in one direction', (tester) async {
     final level = ValueNotifier(1.0);
