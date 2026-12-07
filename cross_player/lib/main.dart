@@ -53,11 +53,8 @@ class _UpdateBanner extends StatelessWidget {
     );
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colors.primary.withValues(alpha: .4)),
-        gradient: LinearGradient(
-          colors: [colors.primaryContainer, colors.surfaceContainerLow],
-        ),
+        color: colors.surfaceContainerLow,
+        border: Border(bottom: BorderSide(color: colors.outlineVariant)),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
@@ -67,12 +64,12 @@ class _UpdateBanner extends StatelessWidget {
                 constraints.maxWidth <
                 420 * MediaQuery.textScalerOf(context).scale(14) / 14;
             return Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    const _VolnaIcon(size: 42),
-                    const SizedBox(width: 10),
+                    const _VolnaIcon(size: 36),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Semantics(
                         liveRegion: true,
@@ -83,7 +80,7 @@ class _UpdateBanner extends StatelessWidget {
                               'Доступно обновление',
                               style: theme.textTheme.titleMedium?.copyWith(
                                 color: colors.onSurface,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                             Text(
@@ -102,13 +99,11 @@ class _UpdateBanner extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (compact) ...[
-                  const SizedBox(height: 2),
+                if (compact)
                   Padding(
-                    padding: const EdgeInsets.only(right: 6),
+                    padding: const EdgeInsets.only(left: 48, top: 8),
                     child: download,
                   ),
-                ],
               ],
             );
           },
@@ -296,134 +291,119 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _screen(bool shortcuts) => Scaffold(
-    body: DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: RadialGradient(
-          center: const Alignment(-.55, -1.2),
-          radius: 1.1,
-          colors: [
-            _colors.surfaceContainerLow,
-            Theme.of(context).scaffoldBackgroundColor,
-          ],
-        ),
-      ),
-      child: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 760;
-            final artworkHeight = (constraints.maxHeight * (wide ? .41 : .25))
-                .clamp(140.0, wide ? 288.0 : 226.0)
-                .toDouble();
-            final queueHeight = (constraints.maxHeight - 140)
-                .clamp(290.0, 532.0)
-                .toDouble();
-            return Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1192),
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(
-                    wide ? 34 : 16,
-                    wide ? 26 : 16,
-                    wide ? 34 : 16,
-                    24,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _header(shortcuts: shortcuts, wide: wide),
-                      SizedBox(height: wide ? 21 : 15),
-                      Divider(height: 1, color: _colors.outlineVariant),
-                      SizedBox(height: wide ? 22 : 16),
-                      AnimatedSize(
-                        duration: MediaQuery.disableAnimationsOf(context)
-                            ? Duration.zero
-                            : const Duration(milliseconds: 180),
-                        alignment: Alignment.topCenter,
-                        curve: Curves.easeOutCubic,
-                        child: switch (_availableUpdate) {
-                          final update? => Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: _UpdateBanner(
-                              version: update.version,
-                              onDownload: () => _openUpdate(update.downloadUrl),
-                              onDismiss: () =>
-                                  setState(() => _availableUpdate = null),
-                            ),
+    body: SafeArea(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 760;
+          final artworkHeight = (constraints.maxHeight * (wide ? .41 : .25))
+              .clamp(140.0, wide ? 288.0 : 226.0)
+              .toDouble();
+          final queueHeight = (constraints.maxHeight - 140)
+              .clamp(290.0, 532.0)
+              .toDouble();
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1192),
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  wide ? 34 : 16,
+                  wide ? 26 : 16,
+                  wide ? 34 : 16,
+                  24,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _header(shortcuts: shortcuts, wide: wide),
+                    SizedBox(height: wide ? 21 : 15),
+                    Divider(height: 1, color: _colors.outlineVariant),
+                    SizedBox(height: wide ? 22 : 16),
+                    AnimatedSize(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      alignment: Alignment.topCenter,
+                      curve: Curves.easeOutCubic,
+                      child: switch (_availableUpdate) {
+                        final update? => Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _UpdateBanner(
+                            version: update.version,
+                            onDownload: () => _openUpdate(update.downloadUrl),
+                            onDismiss: () =>
+                                setState(() => _availableUpdate = null),
                           ),
-                          null => const SizedBox.shrink(),
-                        },
-                      ),
-                      ListenableBuilder(
-                        listenable: player,
-                        builder: (context, _) {
-                          final nowPlaying = _nowPlaying(
-                            shortcuts: shortcuts,
-                            wide: wide,
-                            artworkHeight: artworkHeight,
-                          );
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (player.error case final error?) ...[
-                                _error(error),
-                                const SizedBox(height: 12),
-                              ],
-                              if (wide)
-                                _deckFrame(
-                                  Stack(
+                        ),
+                        null => const SizedBox.shrink(),
+                      },
+                    ),
+                    ListenableBuilder(
+                      listenable: player,
+                      builder: (context, _) {
+                        final nowPlaying = _nowPlaying(
+                          shortcuts: shortcuts,
+                          wide: wide,
+                          artworkHeight: artworkHeight,
+                        );
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (player.error case final error?) ...[
+                              _error(error),
+                              const SizedBox(height: 12),
+                            ],
+                            if (wide)
+                              Stack(
+                                children: [
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Expanded(flex: 15, child: nowPlaying),
-                                          const SizedBox(width: 1),
-                                          Expanded(
-                                            flex: 9,
-                                            child: _queue(height: queueHeight),
-                                          ),
-                                        ],
-                                      ),
-                                      Positioned.fill(
-                                        child: IgnorePointer(
-                                          child: Row(
-                                            children: [
-                                              const Spacer(flex: 15),
-                                              VerticalDivider(
-                                                width: 1,
-                                                color: _colors.outlineVariant,
-                                              ),
-                                              const Spacer(flex: 9),
-                                            ],
-                                          ),
-                                        ),
+                                      Expanded(flex: 15, child: nowPlaying),
+                                      const SizedBox(width: 1),
+                                      Expanded(
+                                        flex: 9,
+                                        child: _queue(height: queueHeight),
                                       ),
                                     ],
                                   ),
-                                  radius: 20,
-                                )
-                              else ...[
-                                _deckFrame(nowPlaying),
-                                const SizedBox(height: 16),
-                                _deckFrame(
-                                  _queue(
-                                    height: player.tracks.length > 10
-                                        ? queueHeight
-                                        : null,
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: Row(
+                                        children: [
+                                          const Spacer(flex: 15),
+                                          VerticalDivider(
+                                            width: 1,
+                                            color: _colors.outlineVariant,
+                                          ),
+                                          const Spacer(flex: 9),
+                                        ],
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              )
+                            else ...[
+                              nowPlaying,
+                              const SizedBox(height: 24),
+                              Divider(height: 1, color: _colors.outlineVariant),
+                              const SizedBox(height: 16),
+                              _queue(
+                                height: player.tracks.length > 10
+                                    ? queueHeight
+                                    : null,
+                              ),
                             ],
-                          );
-                        },
-                      ),
-                    ],
-                  ),
+                          ],
+                        );
+                      },
+                    ),
+                  ],
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     ),
   );
@@ -584,16 +564,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ],
   );
 
-  Widget _deckFrame(Widget child, {double radius = 16}) => Material(
-    color: _colors.surface,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(radius),
-      side: BorderSide(color: _colors.outlineVariant),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: child,
-  );
-
   Widget _nowPlaying({
     required bool shortcuts,
     required bool wide,
@@ -746,51 +716,44 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _signalSettings() => Padding(
     padding: const EdgeInsets.fromLTRB(6, 12, 6, 0),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: _colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _colors.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Форма'),
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 8,
-              runSpacing: 2,
-              children: [
-                for (final shape in SignalShape.values)
-                  ChoiceChip(
-                    label: Text(switch (shape) {
-                      SignalShape.orbit => 'Орбита',
-                      SignalShape.prism => 'Призма',
-                      SignalShape.wave => 'Волна',
-                    }),
-                    selected: _signalShape == shape,
-                    onSelected: (_) => setState(() => _signalShape = shape),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                const Expanded(child: Text('Сила пульсации')),
-                Text('${(_signalIntensity * 100).round()}%'),
-              ],
-            ),
-            Slider(
-              value: _signalIntensity,
-              divisions: 20,
-              semanticFormatterCallback: (value) =>
-                  'Сила пульсации, ${(value * 100).round()}%',
-              onChanged: (value) => setState(() => _signalIntensity = value),
-            ),
-          ],
-        ),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Форма'),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 2,
+            children: [
+              for (final shape in SignalShape.values)
+                ChoiceChip(
+                  label: Text(switch (shape) {
+                    SignalShape.orbit => 'Орбита',
+                    SignalShape.prism => 'Призма',
+                    SignalShape.wave => 'Волна',
+                  }),
+                  selected: _signalShape == shape,
+                  onSelected: (_) => setState(() => _signalShape = shape),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Expanded(child: Text('Сила пульсации')),
+              Text('${(_signalIntensity * 100).round()}%'),
+            ],
+          ),
+          Slider(
+            value: _signalIntensity,
+            divisions: 20,
+            semanticFormatterCallback: (value) =>
+                'Сила пульсации, ${(value * 100).round()}%',
+            onChanged: (value) => setState(() => _signalIntensity = value),
+          ),
+        ],
       ),
     ),
   );
@@ -864,7 +827,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       padding: const EdgeInsets.all(16),
       child: Row(
         children: [
-          Icon(Icons.queue_music_rounded, size: 23, color: _colors.secondary),
+          Icon(
+            Icons.queue_music_rounded,
+            size: 20,
+            color: _colors.onSurfaceVariant,
+          ),
           const SizedBox(width: 9),
           Expanded(
             child: Text(
@@ -878,13 +845,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: _colors.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Semantics(
+          if (visibleCount > 0)
+            Semantics(
               liveRegion: true,
               label: query.isEmpty
                   ? 'Треков в очереди: $visibleCount'
@@ -896,11 +858,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     : '$visibleCount/${tracks.length}',
                 style: TextStyle(
                   color: _colors.onSurfaceVariant,
+                  fontSize: 13,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -910,7 +872,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ? const _NoQueueSearchResults()
         : height == null
         ? Padding(
-            padding: const EdgeInsets.fromLTRB(9, 9, 9, 12),
+            padding: const EdgeInsets.fromLTRB(0, 8, 0, 12),
             child: Column(
               children: [
                 for (var index = 0; index < visibleCount; index++) row(index),
@@ -921,7 +883,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             controller: _queueScroll,
             child: ListView.builder(
               controller: _queueScroll,
-              padding: const EdgeInsets.fromLTRB(9, 9, 9, 12),
+              padding: const EdgeInsets.fromLTRB(0, 8, 0, 12),
               itemCount: visibleCount,
               itemBuilder: (context, index) => row(index),
             ),
@@ -997,7 +959,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         shape: tileShape,
         child: ListTile(
           minTileHeight: 50,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
           leading: SizedBox(
             width: 24,
             child: pending
@@ -1086,16 +1048,23 @@ class _EmptyQueue extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    final colors = Theme.of(context).colorScheme;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.music_note_outlined, size: 29, color: color),
-            const SizedBox(height: 10),
-            Text('Очередь пуста', style: TextStyle(color: color)),
+            Text(
+              'Очередь пуста',
+              style: TextStyle(
+                color: colors.onSurface,
+                fontFamily: 'Tektur',
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ],
         ),
       ),

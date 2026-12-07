@@ -13,6 +13,8 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(320, 620));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final update = Completer<AppUpdate?>();
     await tester.pumpWidget(WaveApp(loadUpdate: () => update.future));
 

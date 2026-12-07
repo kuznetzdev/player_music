@@ -35,12 +35,12 @@ class TransportControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final keyStyle = IconButton.styleFrom(
-      foregroundColor: colors.onSurface,
-      backgroundColor: colors.surfaceContainerHigh,
+      foregroundColor: colors.onSurfaceVariant,
+      backgroundColor: Colors.transparent,
       disabledForegroundColor: colors.onSurfaceVariant.withValues(alpha: .48),
-      disabledBackgroundColor: colors.surfaceContainerHigh,
+      disabledBackgroundColor: Colors.transparent,
       fixedSize: const Size.square(48),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       animationDuration: Duration.zero,
     ).copyWith(side: _focusOutline(colors.primary));
     final repeatStyle = keyStyle.copyWith(
@@ -130,25 +130,34 @@ class TransportControls extends StatelessWidget {
     final transportRow = Wrap(
       alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 6,
-      runSpacing: 6,
+      spacing: 12,
+      runSpacing: 8,
       children: [
-        IconButton(
-          tooltip: shortcuts ? 'Предыдущий трек (Ctrl+←)' : 'Предыдущий трек',
-          onPressed: onPrevious,
-          style: keyStyle,
-          icon: const Icon(Icons.skip_previous_rounded),
-        ),
-        _PlayKey(
-          label: shortcuts ? '$playLabel (Ctrl+Space)' : playLabel,
-          playing: playing,
-          onPressed: onToggle,
-        ),
-        IconButton(
-          tooltip: shortcuts ? 'Следующий трек (Ctrl+→)' : 'Следующий трек',
-          onPressed: onNext,
-          style: keyStyle,
-          icon: const Icon(Icons.skip_next_rounded),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: shortcuts
+                  ? 'Предыдущий трек (Ctrl+←)'
+                  : 'Предыдущий трек',
+              onPressed: onPrevious,
+              style: keyStyle,
+              icon: const Icon(Icons.skip_previous_rounded),
+            ),
+            const SizedBox(width: 8),
+            _PlayKey(
+              label: shortcuts ? '$playLabel (Ctrl+Space)' : playLabel,
+              playing: playing,
+              onPressed: onToggle,
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: shortcuts ? 'Следующий трек (Ctrl+→)' : 'Следующий трек',
+              onPressed: onNext,
+              style: keyStyle,
+              icon: const Icon(Icons.skip_next_rounded),
+            ),
+          ],
         ),
         Padding(
           padding: const EdgeInsetsDirectional.only(start: 4),
@@ -166,7 +175,7 @@ class TransportControls extends StatelessWidget {
                       : Icons.repeat_rounded,
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 8),
               IconButton(
                 tooltip: shuffleEnabled
                     ? 'Перемешивание включено'
@@ -176,7 +185,7 @@ class TransportControls extends StatelessWidget {
                 onPressed: onShuffle,
                 icon: const Icon(Icons.shuffle_rounded),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 8),
               volumeButton,
             ],
           ),
@@ -274,15 +283,15 @@ class _PlayKeyState extends State<_PlayKey>
         child: Tooltip(
           message: widget.label,
           child: SizedBox(
-            width: 68,
-            height: 52,
+            width: 56,
+            height: 56,
             child: FilledButton(
               onPressed: widget.onPressed,
               style: FilledButton.styleFrom(
                 disabledBackgroundColor: colors.surfaceContainerHigh,
                 disabledForegroundColor: colors.onSurfaceVariant,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(18),
                 ),
                 padding: EdgeInsets.zero,
                 animationDuration: Duration.zero,

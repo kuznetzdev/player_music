@@ -18,7 +18,8 @@ class SeekBar extends StatefulWidget {
 
 class _SeekBarState extends State<SeekBar> {
   static const _timeStyle = TextStyle(
-    fontSize: 13,
+    fontSize: 14,
+    fontWeight: FontWeight.w500,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
@@ -61,7 +62,7 @@ class _SeekBarState extends State<SeekBar> {
               trackHeight: 5,
               trackShape: const RoundedRectSliderTrackShape(),
               activeTrackColor: colors.primary,
-              inactiveTrackColor: colors.outline,
+              inactiveTrackColor: colors.surfaceContainerHighest,
               disabledActiveTrackColor: colors.outlineVariant,
               disabledInactiveTrackColor: colors.outlineVariant,
               thumbColor: colors.primary,
