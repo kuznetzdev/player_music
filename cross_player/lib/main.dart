@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import 'app_updates.dart';
 import 'palette_preferences.dart';
 import 'player_controller.dart';
 import 'player_themes.dart';
@@ -14,15 +16,127 @@ import 'transport_controls.dart';
 
 enum _ImportAction { files, folder }
 
+class _VolnaIcon extends StatelessWidget {
+  const _VolnaIcon({required this.size});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Image.asset(
+    'assets/volna_icon.png',
+    width: size,
+    height: size,
+    excludeFromSemantics: true,
+  );
+}
+
+class _UpdateBanner extends StatelessWidget {
+  const _UpdateBanner({
+    required this.version,
+    required this.onDownload,
+    required this.onDismiss,
+  });
+
+  final String version;
+  final VoidCallback onDownload;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final download = FilledButton.icon(
+      style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+      icon: const Icon(Icons.download_rounded, size: 20),
+      onPressed: onDownload,
+      label: const Text('Скачать'),
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.primary.withValues(alpha: .4)),
+        gradient: LinearGradient(
+          colors: [colors.primaryContainer, colors.surfaceContainerLow],
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact =
+                constraints.maxWidth <
+                420 * MediaQuery.textScalerOf(context).scale(14) / 14;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Row(
+                  children: [
+                    const _VolnaIcon(size: 42),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Доступно обновление',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: colors.onSurface,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              'Версия $version',
+                              style: TextStyle(color: colors.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (!compact) ...[const SizedBox(width: 8), download],
+                    IconButton(
+                      tooltip: 'Скрыть до следующего запуска',
+                      onPressed: onDismiss,
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                    ),
+                  ],
+                ),
+                if (compact) ...[
+                  const SizedBox(height: 2),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: download,
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(WaveApp(initialPalette: await loadPlayerPalette()));
+  runApp(
+    WaveApp(
+      initialPalette: await loadPlayerPalette(),
+      loadUpdate: checkForAppUpdate,
+    ),
+  );
 }
 
 class WaveApp extends StatefulWidget {
-  const WaveApp({super.key, this.initialPalette = PlayerPalette.neon});
+  const WaveApp({
+    super.key,
+    this.initialPalette = PlayerPalette.neon,
+    this.loadUpdate,
+  });
 
   final PlayerPalette initialPalette;
+  final Future<AppUpdate?> Function()? loadUpdate;
 
   @override
   State<WaveApp> createState() => _WaveAppState();
@@ -50,7 +164,11 @@ class _WaveAppState extends State<WaveApp> {
           MediaQuery.maybeDisableAnimationsOf(context) == true
           ? Duration.zero
           : const Duration(milliseconds: 180),
-      home: PlayerScreen(palette: _palette, onPaletteSelected: _selectPalette),
+      home: PlayerScreen(
+        palette: _palette,
+        onPaletteSelected: _selectPalette,
+        loadUpdate: widget.loadUpdate,
+      ),
     );
   }
 }
@@ -60,10 +178,12 @@ class PlayerScreen extends StatefulWidget {
     super.key,
     required this.palette,
     required this.onPaletteSelected,
+    this.loadUpdate,
   });
 
   final PlayerPalette palette;
   final ValueChanged<PlayerPalette> onPaletteSelected;
+  final Future<AppUpdate?> Function()? loadUpdate;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -80,8 +200,36 @@ class _PlayerScreenState extends State<PlayerScreen> {
   SignalShape _signalShape = SignalShape.wave;
   double _signalIntensity = .65;
   bool _signalSettingsOpen = false;
+  AppUpdate? _availableUpdate;
 
   ColorScheme get _colors => Theme.of(context).colorScheme;
+
+  @override
+  void initState() {
+    super.initState();
+    final load = widget.loadUpdate;
+    if (load != null) unawaited(_loadUpdate(load));
+  }
+
+  Future<void> _loadUpdate(Future<AppUpdate?> Function() load) async {
+    final update = await load();
+    if (!mounted || update == null) return;
+    setState(() => _availableUpdate = update);
+  }
+
+  Future<void> _openUpdate(Uri url) async {
+    String? error;
+    try {
+      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+        error = 'Браузер недоступен';
+      }
+    } on PlatformException catch (exception) {
+      debugPrint('Не удалось открыть обновление: ${exception.code}');
+      error = 'Не удалось запустить браузер';
+    }
+    if (!mounted || error == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+  }
 
   @override
   void dispose() {
@@ -186,6 +334,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       SizedBox(height: wide ? 21 : 15),
                       Divider(height: 1, color: _colors.outlineVariant),
                       SizedBox(height: wide ? 22 : 16),
+                      AnimatedSize(
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 180),
+                        alignment: Alignment.topCenter,
+                        curve: Curves.easeOutCubic,
+                        child: switch (_availableUpdate) {
+                          final update? => Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: _UpdateBanner(
+                              version: update.version,
+                              onDownload: () => _openUpdate(update.downloadUrl),
+                              onDismiss: () =>
+                                  setState(() => _availableUpdate = null),
+                            ),
+                          ),
+                          null => const SizedBox.shrink(),
+                        },
+                      ),
                       ListenableBuilder(
                         listenable: player,
                         builder: (context, _) {
@@ -270,21 +437,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: _colors.primaryContainer,
-              border: Border.all(color: _colors.outlineVariant),
-              borderRadius: const BorderRadius.all(Radius.circular(12)),
-            ),
-            child: SizedBox.square(
-              dimension: wide ? 42 : 34,
-              child: Icon(
-                Icons.graphic_eq_rounded,
-                color: _colors.onPrimaryContainer,
-                size: wide ? 24 : 21,
-              ),
-            ),
-          ),
+          _VolnaIcon(size: wide ? 42 : 34),
           SizedBox(width: wide ? 10 : 7),
           Text(
             'Волна',

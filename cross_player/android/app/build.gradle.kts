@@ -4,6 +4,17 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val releaseKeystorePath = System.getenv("VOLNA_ANDROID_KEYSTORE_PATH")
+val releaseKeystorePassword = System.getenv("VOLNA_ANDROID_KEYSTORE_PASSWORD")
+val hasReleaseKeystorePath = !releaseKeystorePath.isNullOrBlank()
+val hasReleaseKeystorePassword = !releaseKeystorePassword.isNullOrBlank()
+
+if ((releaseKeystorePath != null || releaseKeystorePassword != null) &&
+    (!hasReleaseKeystorePath || !hasReleaseKeystorePassword)
+) {
+    throw GradleException("Both VOLNA_ANDROID_KEYSTORE_PATH and VOLNA_ANDROID_KEYSTORE_PASSWORD are required for release signing.")
+}
+
 android {
     namespace = "com.example.cross_player"
     compileSdk = flutter.compileSdkVersion
@@ -29,11 +40,27 @@ android {
         versionName = flutter.versionName
     }
 
+    if (hasReleaseKeystorePath && hasReleaseKeystorePassword) {
+        val keystoreFile = file(checkNotNull(releaseKeystorePath))
+        if (!keystoreFile.isFile) {
+            throw GradleException("Android release keystore was not found at VOLNA_ANDROID_KEYSTORE_PATH.")
+        }
+        signingConfigs.create("volnaRelease") {
+            storeFile = keystoreFile
+            storeType = "PKCS12"
+            storePassword = checkNotNull(releaseKeystorePassword)
+            keyAlias = "volna"
+            keyPassword = checkNotNull(releaseKeystorePassword)
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKeystorePath && hasReleaseKeystorePassword) {
+                signingConfigs.getByName("volnaRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

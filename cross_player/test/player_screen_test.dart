@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:cross_player/app_updates.dart';
 import 'package:cross_player/main.dart';
 import 'package:cross_player/signal_artwork.dart';
 import 'package:cross_player/transport_controls.dart';
@@ -5,6 +8,44 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('An available update appears after launch and can be dismissed', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 620));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final update = Completer<AppUpdate?>();
+    await tester.pumpWidget(WaveApp(loadUpdate: () => update.future));
+
+    expect(find.text('Доступно обновление'), findsNothing);
+    expect(find.text('Волна'), findsOneWidget);
+
+    update.complete(
+      AppUpdate(
+        version: '1.6.1',
+        downloadUrl: Uri.parse(
+          'https://github.com/kuznetzdev/player_music/releases/download/v1.6.1/Volna-1.6.1-Android-arm64.apk',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Доступно обновление'), findsOneWidget);
+    expect(find.text('Версия 1.6.1'), findsOneWidget);
+    expect(find.text('Скачать'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Скрыть до следующего запуска'));
+    await tester.pumpAndSettle();
+    expect(find.text('Доступно обновление'), findsNothing);
+  });
+
+  testWidgets('An empty startup check leaves the player unchanged', (
+    tester,
+  ) async {
+    await tester.pumpWidget(WaveApp(loadUpdate: () async => null));
+    await tester.pumpAndSettle();
+    expect(find.text('Доступно обновление'), findsNothing);
+    expect(find.text('Волна'), findsOneWidget);
+  });
+
   testWidgets('Narrow player allows changing the shape and turning pulse off', (
     tester,
   ) async {

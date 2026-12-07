@@ -31,6 +31,17 @@ jobs:
             throw 'The release tag must be in vX.Y.Z form.'
           }
 
+      - name: Require Android release signing secrets
+        shell: pwsh
+        env:
+          KEYSTORE_BASE64: ${{ secrets.VOLNA_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.VOLNA_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:KEYSTORE_BASE64) -or
+              [string]::IsNullOrWhiteSpace($env:KEYSTORE_PASSWORD)) {
+            throw 'Android release signing secrets are required for release builds.'
+          }
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
@@ -116,9 +127,47 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Prepare Android release keystore
+        id: android-signing
+        shell: pwsh
+        env:
+          KEYSTORE_BASE64: ${{ secrets.VOLNA_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          $keystorePath = Join-Path $env:RUNNER_TEMP 'volna-android-release.p12'
+          $base64 = $env:KEYSTORE_BASE64 -replace '\s', ''
+          try {
+            $keystoreBytes = [Convert]::FromBase64String($base64)
+          }
+          catch {
+            throw 'VOLNA_ANDROID_KEYSTORE_BASE64 is not valid Base64.'
+          }
+          if ($keystoreBytes.Length -eq 0) {
+            throw 'VOLNA_ANDROID_KEYSTORE_BASE64 decoded to an empty keystore.'
+          }
+          $fileStream = [System.IO.File]::Open($keystorePath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+          try {
+            $fileStream.Write($keystoreBytes, 0, $keystoreBytes.Length)
+          }
+          finally {
+            $fileStream.Dispose()
+          }
+          "keystore_path=$keystorePath" >> $env:GITHUB_OUTPUT
+
       - name: Build Android release APK
         working-directory: cross_player
+        env:
+          VOLNA_ANDROID_KEYSTORE_PATH: ${{ steps.android-signing.outputs.keystore_path }}
+          VOLNA_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.VOLNA_ANDROID_KEYSTORE_PASSWORD }}
         run: flutter build apk --release --split-per-abi --target-platform android-arm64
+
+      - name: Remove Android release keystore
+        if: always()
+        shell: pwsh
+        run: |
+          $keystorePath = Join-Path $env:RUNNER_TEMP 'volna-android-release.p12'
+          if (Test-Path -LiteralPath $keystorePath) {
+            Remove-Item -LiteralPath $keystorePath -Force -ErrorAction Stop
+          }
 
       - name: Check Android native audio library
         shell: pwsh
