@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 
 abstract interface class AudioOutput {
@@ -117,11 +117,7 @@ class SoLoudAudioOutput implements AudioOutput {
   double get outputLevel {
     final wave = _wave;
     if (wave == null || wave.isEmpty) return 0;
-    var sum = 0.0;
-    for (final sample in wave) {
-      sum += sample * sample;
-    }
-    return (math.sqrt(sum / wave.length) * 2).clamp(0.0, 1.0);
+    return audioOutputLevel(wave, sampleRate: _soloud.sampleRate);
   }
 
   @override
@@ -188,4 +184,32 @@ class SoLoudAudioOutput implements AudioOutput {
       if (_ownsEngine && _soloud.isInitialized) await _soloud.deinitAsync();
     }
   }
+}
+
+@visibleForTesting
+double audioOutputLevel(Float32List wave, {required int sampleRate}) {
+  if (wave.isEmpty) return 0;
+
+  var sum = 0.0;
+  var lowPass = wave.first.toDouble();
+  var lowPassSum = 0.0;
+  var lowPassSquaredSum = 0.0;
+  final coefficient = sampleRate > 0
+      ? 1 - math.exp(-2 * math.pi * 150 / sampleRate)
+      : 0.0;
+
+  for (final sample in wave) {
+    final value = sample.toDouble();
+    sum += value * value;
+    lowPass += coefficient * (value - lowPass);
+    lowPassSum += lowPass;
+    lowPassSquaredSum += lowPass * lowPass;
+  }
+
+  final mean = lowPassSum / wave.length;
+  final lowFrequencyRms = math.sqrt(
+    math.max(0, lowPassSquaredSum / wave.length - mean * mean),
+  );
+  final rms = math.sqrt(sum / wave.length);
+  return ((rms + lowFrequencyRms * 0.75) * 2).clamp(0.0, 1.0);
 }

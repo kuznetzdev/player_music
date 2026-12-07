@@ -3,9 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import 'vortex_artwork.dart';
-
-enum SignalShape { vortex, fold, orbit, prism, wave }
+enum SignalShape { orbit, prism, wave }
 
 class SignalArtwork extends StatefulWidget {
   const SignalArtwork({
@@ -35,15 +33,18 @@ class _SignalArtworkState extends State<SignalArtwork>
     vsync: this,
     duration: const Duration(milliseconds: 2600),
   );
-  late final _pulse = AnimationController(
+  late final _accent = AnimationController(
     vsync: this,
-    value: 1,
-    duration: const Duration(milliseconds: 340),
+    duration: const Duration(milliseconds: 380),
   );
-  late final _artworkMotion = Listenable.merge([_audioMotion, _travel, _pulse]);
+  late final _artworkMotion = Listenable.merge([
+    _audioMotion,
+    _travel,
+    _accent,
+  ]);
   bool _reduceMotion = false;
   double _onsetEnvelope = 0;
-  double _pulsePeak = 0;
+  double _accentPeak = 0;
 
   @override
   void initState() {
@@ -79,7 +80,7 @@ class _SignalArtworkState extends State<SignalArtwork>
     }
     if (oldWidget.shape != widget.shape) {
       _travel.stop();
-      _pulse.value = 1;
+      _accent.value = 0;
       _onsetEnvelope = 0;
     }
     if (oldWidget.shape != widget.shape ||
@@ -99,37 +100,19 @@ class _SignalArtworkState extends State<SignalArtwork>
     final target = active
         ? math.sqrt(raw) * intensity * (.45 + .55 * intensity)
         : 0.0;
-    final vortex = widget.shape == SignalShape.vortex;
     final onset = active && raw > _onsetEnvelope * 1.28 + .018;
     _onsetEnvelope = active ? _onsetEnvelope + (raw - _onsetEnvelope) * .18 : 0;
-    if (widget.shape == SignalShape.fold) {
-      if (!motionEnabled) {
-        if (_travel.isAnimating) _travel.stop();
-      } else if (onset && !_travel.isAnimating) {
-        _travel.value = 0;
-        _travel.animateTo(
-          1,
-          duration: const Duration(milliseconds: 500),
-          curve: Curves.easeOutCubic,
-        );
-      }
-    } else {
-      final traveling = motionEnabled && (!vortex || active);
-      if (traveling && !_travel.isAnimating) {
-        _travel.repeat(
-          period: vortex ? const Duration(milliseconds: 1840) : null,
-        );
-      } else if (!traveling && _travel.isAnimating) {
-        _travel.stop();
-      }
+    if (active && !_travel.isAnimating) {
+      _travel.repeat();
+    } else if (!active && _travel.isAnimating) {
+      _travel.stop();
     }
-    if (vortex) {
-      if (!motionEnabled && _pulse.value != 1) {
-        _pulse.value = 1;
-      } else if (onset && !_pulse.isAnimating) {
-        _pulsePeak = math.sqrt(raw);
-        _pulse.forward(from: 0);
-      }
+    if (!active) {
+      _accent.stop();
+      _accent.value = 0;
+    } else if (onset && !_accent.isAnimating) {
+      _accentPeak = math.sqrt(raw) * intensity;
+      _accent.forward(from: 0);
     }
     if ((_audioMotion.value - target).abs() < .001 &&
         !_audioMotion.isAnimating) {
@@ -145,22 +128,18 @@ class _SignalArtworkState extends State<SignalArtwork>
   @override
   void dispose() {
     widget.level?.removeListener(_levelChanged);
-    _pulse.dispose();
+    _accent.dispose();
     _travel.dispose();
     _audioMotion.dispose();
     super.dispose();
   }
 
   double get _accentStrength {
-    if (widget.shape != SignalShape.vortex || !_pulse.isAnimating) return 0;
-    final progress = _pulse.value;
-    final attack = (progress / .13).clamp(0.0, 1.0);
-    final decay = ((1 - progress) / .87).clamp(0.0, 1.0);
-    return attack *
-        decay *
-        decay *
-        _pulsePeak *
-        widget.intensity.clamp(0.0, 1.0);
+    if (!_accent.isAnimating) return 0;
+    final progress = _accent.value;
+    final attack = (progress / .12).clamp(0.0, 1.0);
+    final decay = ((1 - progress) / .88).clamp(0.0, 1.0);
+    return _accentPeak * attack * decay * decay;
   }
 
   @override
@@ -234,8 +213,6 @@ class SignalArtworkPainter extends CustomPainter {
   final double accentStrength;
   final SignalArtworkPalette palette;
 
-  double get foldDepth => .1 + audioLevel.clamp(0.0, 1.0).toDouble() * .42;
-
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
@@ -248,24 +225,7 @@ class SignalArtworkPainter extends CustomPainter {
 
     canvas.drawRect(rect, Paint()..color = palette.background);
     switch (shape) {
-      case SignalShape.vortex:
-        paintVortex(
-          canvas,
-          size,
-          phase: phase,
-          energy: energy,
-          accentStrength: accentStrength,
-          background: palette.background,
-          primary: primary,
-          secondary: secondary,
-          accent: accent,
-          foreground: palette.foreground,
-        );
-      case SignalShape.fold:
-        _drawFold(canvas, size, center, phase, primary, secondary);
       case SignalShape.orbit:
-        _drawFrame(canvas, size, center, radius, primary);
-        _drawAura(canvas, center, radius, energy, accent, secondary);
         _drawOrbit(
           canvas,
           center,
@@ -277,8 +237,6 @@ class SignalArtworkPainter extends CustomPainter {
           accent,
         );
       case SignalShape.prism:
-        _drawFrame(canvas, size, center, radius, primary);
-        _drawAura(canvas, center, radius, energy, accent, secondary);
         _drawPrism(
           canvas,
           center,
@@ -290,8 +248,6 @@ class SignalArtworkPainter extends CustomPainter {
           accent,
         );
       case SignalShape.wave:
-        _drawFrame(canvas, size, center, radius, primary);
-        _drawAura(canvas, center, radius, energy, accent, secondary);
         _drawWave(
           canvas,
           center,
@@ -305,175 +261,6 @@ class SignalArtworkPainter extends CustomPainter {
     }
   }
 
-  void _drawFold(
-    Canvas canvas,
-    Size size,
-    Offset center,
-    double phase,
-    Color primary,
-    Color secondary,
-  ) {
-    final height = math.min(size.height * .72, size.width * 1.18);
-    final width = math.min(height * .39, size.width * .3);
-    final depth = width * foldDepth;
-    final top = center.dy - height * .5;
-    final bottom = center.dy + height * .5;
-    final foldY = center.dy + height * (.3 * phase.clamp(0.0, 1.0) - .15);
-    final topLeft = Offset(center.dx - width * .42, top + height * .035);
-    final topRight = Offset(center.dx + width * .42, top - height * .035);
-    final leftCrease = Offset(center.dx - width * .5, foldY - depth * .12);
-    final rightCrease = Offset(
-      center.dx + width * .5 + depth,
-      foldY + depth * .12,
-    );
-    final bottomLeft = Offset(
-      center.dx - width * .42 - depth * .5,
-      bottom - height * .035,
-    );
-    final bottomRight = Offset(
-      center.dx + width * .42 + depth * .18,
-      bottom + height * .035,
-    );
-    final silhouette = Path()
-      ..moveTo(topLeft.dx, topLeft.dy)
-      ..lineTo(topRight.dx, topRight.dy)
-      ..lineTo(rightCrease.dx, rightCrease.dy)
-      ..lineTo(bottomRight.dx, bottomRight.dy)
-      ..lineTo(bottomLeft.dx, bottomLeft.dy)
-      ..lineTo(leftCrease.dx, leftCrease.dy)
-      ..close();
-    final upper = Path()
-      ..moveTo(topLeft.dx, topLeft.dy)
-      ..lineTo(topRight.dx, topRight.dy)
-      ..lineTo(rightCrease.dx, rightCrease.dy)
-      ..lineTo(leftCrease.dx, leftCrease.dy)
-      ..close();
-    final lower = Path()
-      ..moveTo(leftCrease.dx, leftCrease.dy)
-      ..lineTo(rightCrease.dx, rightCrease.dy)
-      ..lineTo(bottomRight.dx, bottomRight.dy)
-      ..lineTo(bottomLeft.dx, bottomLeft.dy)
-      ..close();
-
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    canvas.clipPath(silhouette);
-    canvas.drawPath(
-      upper,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.lerp(primary, palette.foreground, .3)!,
-            Color.lerp(primary, palette.background, .28)!,
-          ],
-        ).createShader(upper.getBounds()),
-    );
-    canvas.drawPath(
-      lower,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-          colors: [
-            Color.lerp(secondary, palette.foreground, .24)!,
-            Color.lerp(secondary, palette.background, .46)!,
-          ],
-        ).createShader(lower.getBounds()),
-    );
-
-    final edge = Paint()
-      ..color = palette.foreground.withValues(alpha: .48)
-      ..strokeWidth = 1
-      ..strokeJoin = StrokeJoin.bevel
-      ..style = PaintingStyle.stroke;
-    canvas.drawPath(silhouette, edge);
-    canvas.drawLine(
-      leftCrease,
-      rightCrease,
-      Paint()
-        ..color = palette.background.withValues(alpha: .68)
-        ..strokeWidth = 2.4
-        ..strokeCap = StrokeCap.square,
-    );
-    canvas.drawLine(
-      leftCrease.translate(0, -1),
-      rightCrease.translate(0, -1),
-      Paint()
-        ..color = palette.foreground.withValues(alpha: .64)
-        ..strokeWidth = 1
-        ..strokeCap = StrokeCap.square,
-    );
-    canvas.drawLine(
-      topLeft.translate(1, 0),
-      leftCrease.translate(1, 0),
-      Paint()
-        ..color = palette.foreground.withValues(alpha: .36)
-        ..strokeWidth = .8,
-    );
-    canvas.restore();
-  }
-
-  void _drawFrame(
-    Canvas canvas,
-    Size size,
-    Offset center,
-    double radius,
-    Color color,
-  ) {
-    final faint = Paint()
-      ..color = color.withValues(alpha: .09)
-      ..strokeWidth = .7
-      ..style = PaintingStyle.stroke;
-    final edge = Paint()
-      ..color = color.withValues(alpha: .22)
-      ..strokeWidth = 1
-      ..style = PaintingStyle.stroke;
-    canvas.drawRect(Offset.zero & size, edge);
-    final inset = math.min(13.0, size.shortestSide * .08);
-    final corner = math.min(16.0, radius * .35);
-    for (final x in [inset, size.width - inset]) {
-      for (final y in [inset, size.height - inset]) {
-        final dx = x < center.dx ? 1.0 : -1.0;
-        final dy = y < center.dy ? 1.0 : -1.0;
-        final path = Path()
-          ..moveTo(x, y + dy * corner)
-          ..lineTo(x, y)
-          ..lineTo(x + dx * corner, y);
-        canvas.drawPath(path, edge);
-      }
-    }
-    for (var i = -1; i <= 1; i++) {
-      final y = center.dy + i * radius * .72;
-      final path = Path()
-        ..moveTo(inset + radius * 1.3, y)
-        ..lineTo(size.width - inset - radius * 1.3, y);
-      canvas.drawPath(path, faint);
-    }
-    canvas.drawCircle(center, radius * 1.52, faint);
-  }
-
-  void _drawAura(
-    Canvas canvas,
-    Offset center,
-    double radius,
-    double energy,
-    Color a,
-    Color b,
-  ) {
-    final aura = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          a.withValues(alpha: .035 + energy * .16),
-          b.withValues(alpha: .025 + energy * .07),
-          Colors.transparent,
-        ],
-        stops: const [0, .52, 1],
-      ).createShader(Rect.fromCircle(center: center, radius: radius * 1.8));
-    canvas.drawCircle(center, radius * 1.8, aura);
-  }
-
   void _drawOrbit(
     Canvas canvas,
     Offset center,
@@ -484,41 +271,94 @@ class SignalArtworkPainter extends CustomPainter {
     Color secondary,
     Color accent,
   ) {
-    final sphereRadius = radius * (0.69 + energy * .13);
-    final sphere = Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(-.32, -.38),
-        colors: [
-          Color.lerp(Colors.white, accent, .42)!.withValues(alpha: .85),
-          primary.withValues(alpha: .55),
-          palette.background.withValues(alpha: .95),
-        ],
-        stops: const [0, .23, 1],
-      ).createShader(Rect.fromCircle(center: center, radius: sphereRadius));
-    canvas.drawCircle(center, sphereRadius, sphere);
-    final outline = Paint()
-      ..color = accent.withValues(alpha: .84)
-      ..strokeWidth = 1.1
-      ..style = PaintingStyle.stroke;
-    canvas.drawCircle(center, sphereRadius, outline);
-
+    final breath = 1 + energy * .06 + accentStrength * .035;
+    final rotation =
+        (phase * math.pi * 2) + math.sin(phase * math.pi * 2) * .12;
     canvas.save();
     canvas.translate(center.dx, center.dy);
-    canvas.rotate(-.24);
-    final orbit = Path()
+    canvas.rotate(rotation);
+    final outer = Path()
       ..addOval(
         Rect.fromCenter(
           center: Offset.zero,
-          width: radius * (2.72 + energy * .34),
-          height: radius * .82,
+          width: radius * 2.5 * breath,
+          height: radius * .92 * breath,
         ),
       );
-    final orbitPaint = Paint()
-      ..color = secondary.withValues(alpha: .8)
-      ..strokeWidth = 1.15
+    final inner = Path()
+      ..addOval(
+        Rect.fromCenter(
+          center: Offset.zero,
+          width: radius * 1.82 * breath,
+          height: radius * .66 * breath,
+        ),
+      );
+    canvas.drawPath(
+      outer,
+      Paint()
+        ..color = secondary.withValues(alpha: .52)
+        ..strokeWidth = 1
+        ..style = PaintingStyle.stroke,
+    );
+    canvas.save();
+    canvas.rotate(-.48);
+    canvas.drawPath(
+      inner,
+      Paint()
+        ..color = primary.withValues(alpha: .66)
+        ..strokeWidth = .85
+        ..style = PaintingStyle.stroke,
+    );
+    _drawTravelingLight(
+      canvas,
+      inner,
+      phase,
+      energy + accentStrength * .5,
+      accent,
+    );
+    canvas.restore();
+    final recordRadius = radius * (.3 + energy * .025 + accentStrength * .03);
+    canvas.drawCircle(
+      Offset.zero,
+      recordRadius,
+      Paint()
+        ..shader =
+            RadialGradient(
+              colors: [
+                Color.lerp(
+                  palette.foreground,
+                  accent,
+                  .28,
+                )!.withValues(alpha: .82),
+                primary.withValues(alpha: .46),
+                palette.background.withValues(alpha: .94),
+              ],
+            ).createShader(
+              Rect.fromCircle(center: Offset.zero, radius: recordRadius),
+            ),
+    );
+    final grooves = Paint()
+      ..color = accent.withValues(alpha: .42)
+      ..strokeWidth = .75
       ..style = PaintingStyle.stroke;
-    canvas.drawPath(orbit, orbitPaint);
-    _drawTravelingLight(canvas, orbit, phase, energy, accent);
+    canvas.drawCircle(Offset.zero, recordRadius * .72, grooves);
+    canvas.drawCircle(Offset.zero, recordRadius, grooves);
+    canvas.save();
+    canvas.rotate(phase * math.pi * 2.4);
+    canvas.drawLine(
+      Offset(recordRadius * .48, -recordRadius * .08),
+      Offset(recordRadius * .82, -recordRadius * .2),
+      Paint()
+        ..color = palette.foreground.withValues(alpha: .76)
+        ..strokeWidth = 1.1
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.restore();
+    canvas.drawCircle(
+      Offset.zero,
+      1.8 + accentStrength * 1.1,
+      Paint()..color = palette.foreground.withValues(alpha: .75),
+    );
     canvas.restore();
   }
 
@@ -532,62 +372,105 @@ class SignalArtworkPainter extends CustomPainter {
     Color secondary,
     Color accent,
   ) {
-    Offset point(double x, double y, double phase) {
-      final swell = 1 + energy * (.035 + .09 * math.sin(phase));
-      return center + Offset(x * radius * swell, y * radius * swell);
-    }
-
-    final top = point(0, -1, .1);
-    final left = point(-.72, -.22, 1.5);
-    final right = point(.72, -.22, 2.9);
-    final bottom = point(0, .92, 4.2);
-    final waist = point(0, .03, 5.6);
-    final outline = Path()
-      ..moveTo(top.dx, top.dy)
-      ..lineTo(right.dx, right.dy)
-      ..lineTo(bottom.dx, bottom.dy)
-      ..lineTo(left.dx, left.dy)
-      ..close();
-    final facets = [
-      (top, left, waist, secondary.withValues(alpha: .48)),
-      (top, waist, right, primary.withValues(alpha: .45)),
-      (left, bottom, waist, primary.withValues(alpha: .24)),
-      (waist, bottom, right, accent.withValues(alpha: .34)),
+    final beat = accentStrength.clamp(0.0, 1.0);
+    final breath = 1 + energy * .06 + beat * .025;
+    final drift = math.sin(phase * math.pi * 2);
+    final separation = radius * (.035 + beat * .12);
+    final plates = <(Offset, List<Offset>, Color)>[
+      (
+        Offset(-separation * .12, -separation * .35),
+        [
+          const Offset(0, -1),
+          const Offset(.61, -.22),
+          const Offset(.02, .12),
+          const Offset(-.57, -.22),
+        ],
+        secondary,
+      ),
+      (
+        Offset(-separation * .48 - radius * .035 * drift, separation * .16),
+        [
+          const Offset(-.57, -.22),
+          const Offset(.02, .12),
+          const Offset(.04, .96),
+          const Offset(-.76, .4),
+        ],
+        primary,
+      ),
+      (
+        Offset(separation * .5 + radius * .035 * drift, separation * .14),
+        [
+          const Offset(.61, -.22),
+          const Offset(.02, .12),
+          const Offset(.04, .96),
+          const Offset(.77, .4),
+        ],
+        accent,
+      ),
     ];
-    for (final (a, b, c, color) in facets) {
-      final facet = Path()
-        ..moveTo(a.dx, a.dy)
-        ..lineTo(b.dx, b.dy)
-        ..lineTo(c.dx, c.dy)
-        ..close();
-      canvas.drawPath(facet, Paint()..color = color);
+    final silhouettes = Path();
+    for (final (offset, vertices, color) in plates) {
+      final points = vertices
+          .map(
+            (p) =>
+                center +
+                Offset(p.dx * radius * breath, p.dy * radius * breath) +
+                offset,
+          )
+          .toList();
+      final face = Path()..moveTo(points.first.dx, points.first.dy);
+      for (final point in points.skip(1)) {
+        face.lineTo(point.dx, point.dy);
+      }
+      face.close();
+      silhouettes.addPath(face, Offset.zero);
+      final bounds = face.getBounds();
+      canvas.drawPath(
+        face,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              color.withValues(alpha: .34),
+              color.withValues(alpha: .09),
+              palette.foreground.withValues(alpha: .025),
+            ],
+            stops: const [0, .55, 1],
+          ).createShader(bounds),
+      );
+      canvas.drawPath(
+        face,
+        Paint()
+          ..color = palette.foreground.withValues(alpha: .44)
+          ..strokeWidth = .8
+          ..style = PaintingStyle.stroke,
+      );
     }
-    final stroke = Paint()
-      ..color = accent.withValues(alpha: .9)
-      ..strokeWidth = 1.15
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
-    canvas.drawPath(outline, stroke);
-    _drawTravelingLight(canvas, outline, phase, energy, accent);
-    final facetsPath = Path()
-      ..moveTo(top.dx, top.dy)
-      ..lineTo(waist.dx, waist.dy)
-      ..lineTo(bottom.dx, bottom.dy)
-      ..moveTo(left.dx, left.dy)
-      ..lineTo(waist.dx, waist.dy)
-      ..lineTo(right.dx, right.dy);
-    canvas.drawPath(
-      facetsPath,
-      stroke..color = secondary.withValues(alpha: .78),
-    );
-    final highlight = Paint()
-      ..color = Colors.white.withValues(alpha: .66)
-      ..strokeWidth = 1.3
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    canvas.drawLine(top, Offset.lerp(top, left, .6)!, highlight);
-    canvas.drawLine(top, Offset.lerp(top, right, .42)!, highlight);
-    canvas.drawCircle(waist, 2 + energy * 2, Paint()..color = accent);
+    canvas.save();
+    canvas.clipPath(silhouettes);
+    final bounds = silhouettes.getBounds();
+    final sweepX = bounds.left - bounds.width * .7 + phase * bounds.width * 2.4;
+    final shimmer = Paint()
+      ..shader =
+          LinearGradient(
+            colors: [
+              Colors.transparent,
+              accent.withValues(alpha: .24 + beat * .5),
+              palette.foreground.withValues(alpha: .26 + beat * .4),
+              Colors.transparent,
+            ],
+            stops: const [0, .42, .5, 1],
+          ).createShader(
+            Rect.fromLTWH(
+              sweepX - radius * .28,
+              bounds.top,
+              radius * .56,
+              bounds.height,
+            ),
+          );
+    canvas.drawRect(bounds, shimmer);
+    canvas.restore();
   }
 
   void _drawWave(
@@ -600,77 +483,53 @@ class SignalArtworkPainter extends CustomPainter {
     Color secondary,
     Color accent,
   ) {
-    final width = radius * (1.42 + energy * .15);
-    final amplitude = radius * (.27 + energy * .28);
-    final paths = <Path>[];
-    for (var band = -1; band <= 1; band++) {
-      final offsetY = band * radius * .25;
-      final path = Path()..moveTo(center.dx - width, center.dy + offsetY);
-      for (var step = 1; step <= 28; step++) {
-        final x = -1 + 2 * step / 28;
-        final envelope = math.sqrt(math.max(0, 1 - x * x));
+    final width = math.min(center.dx - 12, radius * 2.2);
+    final amplitude =
+        math.min(radius * .38, center.dy * .72) *
+        (1 + energy * .22 + accentStrength * .14);
+    final travel = phase * math.pi * 2;
+    final crestX = -1 + (phase * 2 % 2);
+    for (var band = 0; band < 3; band++) {
+      final offsetY = (band - 1) * radius * .22;
+      final path = Path();
+      for (var i = 0; i <= 64; i++) {
+        final x = -1 + 2 * i / 64;
+        final envelope = .24 + .76 * math.pow(math.sin(math.pi * i / 64), .65);
         final y =
-            math.sin(x * math.pi * (1.45 + energy * .15) + band * .68) *
+            math.sin(x * math.pi * 1.65 - travel + band * .72) *
             amplitude *
             envelope;
-        path.lineTo(center.dx + x * width, center.dy + offsetY + y);
+        final distance = (x - crestX).abs();
+        final crest = accentStrength * math.exp(-distance * distance / .035);
+        final point = Offset(
+          center.dx + x * width,
+          center.dy + offsetY + y * (1 + crest * .85),
+        );
+        if (i == 0) {
+          path.moveTo(point.dx, point.dy);
+        } else {
+          path.lineTo(point.dx, point.dy);
+        }
       }
-      paths.add(path);
-    }
-    for (var i = 0; i < paths.length; i++) {
-      final color = [secondary, primary, accent][i];
+      final color = [secondary, primary, accent][band];
       canvas.drawPath(
-        paths[i],
+        path,
         Paint()
-          ..color = color.withValues(alpha: .14)
-          ..strokeWidth = radius * .19
+          ..color = color.withValues(alpha: .16)
+          ..strokeWidth = 4.2
           ..strokeCap = StrokeCap.round
           ..style = PaintingStyle.stroke,
       );
       canvas.drawPath(
-        paths[i],
+        path,
         Paint()
-          ..color = color.withValues(alpha: i == 1 ? .95 : .74)
-          ..strokeWidth = i == 1 ? 1.8 : 1.15
+          ..color = color.withValues(alpha: band == 1 ? .88 : .64)
+          ..strokeWidth =
+              (band == 1 ? 1.35 : .95) + accentStrength * (band == 1 ? .8 : .25)
           ..strokeCap = StrokeCap.round
           ..style = PaintingStyle.stroke,
       );
     }
-    _drawTravelingLight(canvas, paths[1], phase, energy, accent);
-    final core = Paint()
-      ..shader =
-          LinearGradient(
-            colors: [
-              secondary.withValues(alpha: .3),
-              accent.withValues(alpha: .72),
-            ],
-          ).createShader(
-            Rect.fromCenter(
-              center: center,
-              width: width * 1.65,
-              height: amplitude * 2,
-            ),
-          );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromCenter(
-          center: center,
-          width: width * 1.65,
-          height: amplitude * .9,
-        ),
-        Radius.circular(amplitude),
-      ),
-      core,
-    );
-    final glint = Paint()
-      ..color = palette.foreground.withValues(alpha: .72)
-      ..strokeWidth = 1.1
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(
-      Offset(center.dx - width * .2, center.dy),
-      Offset(center.dx + width * .19, center.dy),
-      glint,
-    );
   }
 
   void _drawTravelingLight(
