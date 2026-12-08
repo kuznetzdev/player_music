@@ -24,6 +24,9 @@ void main() {
     update.complete(
       AppUpdate(
         version: '1.6.1',
+        size: 12,
+        sha256:
+            '0000000000000000000000000000000000000000000000000000000000000000',
         downloadUrl: Uri.parse(
           'https://github.com/kuznetzdev/player_music/releases/download/v1.6.1/Volna-1.6.1-Android-arm64.apk',
         ),
@@ -32,7 +35,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Доступно обновление'), findsOneWidget);
     expect(find.text('Версия 1.6.1'), findsOneWidget);
-    expect(find.text('Скачать'), findsOneWidget);
+    expect(find.text('Обновить'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Скрыть до следующего запуска'));
     await tester.pumpAndSettle();

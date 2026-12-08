@@ -1,6 +1,9 @@
 package com.example.cross_player
 
 import android.net.Uri
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
@@ -20,6 +23,30 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATE_CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method != "install") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            io.execute {
+                try {
+                    val apk = validateUpdate()
+                    main.post {
+                        try {
+                            result.success(launchUpdateInstaller(apk))
+                        } catch (error: Exception) {
+                            Log.w(TAG, "Unable to start verified update installer", error)
+                            result.error("update_install_failed", "Unable to start the Android installer", null)
+                        }
+                    }
+                } catch (error: Exception) {
+                    Log.w(TAG, "Unable to validate update APK", error)
+                    main.post {
+                        result.error("update_install_failed", "Unable to validate the Android update", null)
+                    }
+                }
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             if (call.method != "listFolder" && call.method != "cacheFile") {
                 result.notImplemented()
@@ -133,6 +160,82 @@ class MainActivity : FlutterActivity() {
         return destination.absolutePath
     }
 
+    private fun validateUpdate(): File {
+        val apk = File(cacheDir, "volna-updates/update.apk")
+        require(apk.isFile && apk.length() > 0) { "Verified update APK is missing" }
+
+        val archive = packageManager.getPackageArchiveInfo(
+            apk.absolutePath,
+            packageInfoFlags()
+        ) ?: throw IOException("Update APK is invalid")
+        require(archive.packageName == packageName) { "Update package does not match this app" }
+
+        val installed = packageManager.getPackageInfo(
+            packageName,
+            packageInfoFlags()
+        )
+        val installedVersion = versionCode(installed)
+        val updateVersion = versionCode(archive)
+        require(updateVersion > installedVersion) { "Update APK is not newer than the installed app" }
+        require(hasMatchingSigner(installed, archive)) { "Update APK signing certificate does not match the installed app" }
+        return apk
+    }
+
+    private fun launchUpdateInstaller(apk: File): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            startActivity(Intent(
+                android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName")
+            ))
+            return "permissionRequired"
+        }
+
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            this,
+            "$packageName.update-provider",
+            apk
+        )
+        startActivity(Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+        return "launched"
+    }
+
+    private fun hasMatchingSigner(installed: android.content.pm.PackageInfo, archive: android.content.pm.PackageInfo): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val installedSigners = installed.signingInfo?.signingCertificateHistory
+                ?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+            val updateSigners = archive.signingInfo?.apkContentsSigners
+                ?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+            val currentSigners = installed.signingInfo?.apkContentsSigners
+                ?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+            return installedSigners.isNotEmpty() && updateSigners.isNotEmpty() &&
+                if (updateSigners.size > 1) currentSigners == updateSigners else updateSigners.single() in installedSigners
+        }
+        @Suppress("DEPRECATION")
+        val installedSigners = installed.signatures?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+        @Suppress("DEPRECATION")
+        val updateSigners = archive.signatures?.map { sha256(it.toByteArray()) }?.toSet().orEmpty()
+        return installedSigners.isNotEmpty() && installedSigners == updateSigners
+    }
+
+    private fun versionCode(info: android.content.pm.PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+
+    private fun packageInfoFlags(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        PackageManager.GET_SIGNING_CERTIFICATES
+    } else {
+        @Suppress("DEPRECATION")
+        PackageManager.GET_SIGNATURES
+    }
+
+    private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
+        .digest(bytes).joinToString("") { "%02x".format(it) }
+
     private fun markUsedAndPrune(directory: File, activeFile: File) {
         try {
             if (!activeFile.setLastModified(System.currentTimeMillis())) {
@@ -155,6 +258,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHANNEL = "dev.kuznetz.volna/media"
+        private const val UPDATE_CHANNEL = "volna/update_install"
         private const val TAG = "VolnaMedia"
         private const val MAX_CACHED_FILES = 4
         private val CACHE_FILE_PATTERN = Regex("[0-9a-f]{64}(?:\\.[a-z0-9]{1,10})?")

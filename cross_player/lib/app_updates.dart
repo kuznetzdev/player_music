@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 const _repository = String.fromEnvironment(
@@ -10,12 +11,21 @@ const _repository = String.fromEnvironment(
 );
 const _releaseAuthority = 'api.github.com';
 const _maxResponseBytes = 1024 * 1024;
+const _maxPackageBytes = 128 * 1024 * 1024;
+final _digestPattern = RegExp(r'^sha256:([0-9a-f]{64})$');
 
 class AppUpdate {
   final String version;
   final Uri downloadUrl;
+  final int size;
+  final String sha256;
 
-  const AppUpdate({required this.version, required this.downloadUrl});
+  const AppUpdate({
+    required this.version,
+    required this.downloadUrl,
+    required this.size,
+    required this.sha256,
+  });
 }
 
 /// Checks the configured public GitHub Releases feed. Network and feed errors
@@ -110,20 +120,100 @@ AppUpdate? parseLatestRelease(
   for (final asset in assets) {
     if (asset is! Map<String, dynamic> ||
         asset['name'] != expectedName ||
-        asset['state'] != 'uploaded' ||
-        asset['size'] is! int ||
-        (asset['size'] as int) <= 0) {
+        asset['state'] != 'uploaded') {
       continue;
     }
+    final size = asset['size'];
+    final digest = asset['digest'];
+    if (size is! int ||
+        size <= 0 ||
+        size > _maxPackageBytes ||
+        digest is! String) {
+      continue;
+    }
+    final checksum = _digestPattern.firstMatch(digest)?.group(1);
     final expectedUrl = Uri.https(
       'github.com',
       '/$repository/releases/download/v$candidateVersion/$expectedName',
     );
-    if (asset['browser_download_url'] == expectedUrl.toString()) {
-      return AppUpdate(version: candidateVersion, downloadUrl: expectedUrl);
+    if (checksum != null &&
+        asset['browser_download_url'] == expectedUrl.toString()) {
+      return AppUpdate(
+        version: candidateVersion,
+        downloadUrl: expectedUrl,
+        size: size,
+        sha256: checksum,
+      );
     }
   }
   return null;
+}
+
+Future<void> downloadAppUpdate(
+  AppUpdate update,
+  File destination, {
+  required void Function(double) onProgress,
+}) async {
+  await destination.parent.create(recursive: true);
+  final partial = File('${destination.path}.$pid.part');
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+  try {
+    final response = await _openAsset(client, update.downloadUrl);
+    if (response.contentLength >= 0 && response.contentLength != update.size) {
+      throw const FormatException('Unexpected update package size');
+    }
+    var received = 0;
+    final file = await partial.open(mode: FileMode.write);
+    try {
+      await for (final chunk in response.timeout(const Duration(seconds: 25))) {
+        received += chunk.length;
+        if (received > update.size || received > _maxPackageBytes) {
+          throw const FormatException('Update exceeds expected package size');
+        }
+        await file.writeFrom(chunk);
+        onProgress(received / update.size);
+      }
+    } finally {
+      await file.close();
+    }
+    if (received != update.size ||
+        (await sha256.bind(partial.openRead()).first).toString() !=
+            update.sha256) {
+      throw const FormatException('Update package integrity check failed');
+    }
+    await partial.rename(destination.path);
+  } finally {
+    client.close(force: true);
+    if (await partial.exists()) await partial.delete();
+  }
+}
+
+Future<HttpClientResponse> _openAsset(HttpClient client, Uri url) async {
+  const hosts = {'github.com', 'release-assets.githubusercontent.com'};
+  for (var redirects = 0; redirects < 4; redirects++) {
+    if (url.scheme != 'https' ||
+        url.port != 443 ||
+        url.userInfo.isNotEmpty ||
+        !hosts.contains(url.host)) {
+      throw const FormatException('Unexpected update download host');
+    }
+    final request = await client
+        .getUrl(url)
+        .timeout(const Duration(seconds: 15));
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+    final response = await request.close().timeout(const Duration(seconds: 15));
+    if (response.statusCode == HttpStatus.ok) return response;
+    final location = response.headers.value(HttpHeaders.locationHeader);
+    if (response.statusCode < 300 ||
+        response.statusCode >= 400 ||
+        location == null) {
+      throw HttpException('Update server returned ${response.statusCode}');
+    }
+    await response.drain<void>().timeout(const Duration(seconds: 10));
+    url = url.resolve(location);
+  }
+  throw const HttpException('Too many update redirects');
 }
 
 bool _isValidRepository(String repository) =>

@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import 'app_updates.dart';
 import 'palette_preferences.dart';
@@ -13,6 +15,7 @@ import 'equalizer_panel.dart';
 import 'seek_bar.dart';
 import 'signal_artwork.dart';
 import 'transport_controls.dart';
+import 'windows_updates.dart';
 
 enum _ImportAction { files, folder }
 
@@ -32,24 +35,27 @@ class _VolnaIcon extends StatelessWidget {
 
 class _UpdateBanner extends StatelessWidget {
   const _UpdateBanner({
-    required this.version,
-    required this.onDownload,
+    required this.action,
+    required this.onAction,
     required this.onDismiss,
+    required this.status,
+    this.progress,
   });
 
-  final String version;
-  final VoidCallback onDownload;
-  final VoidCallback onDismiss;
+  final String action;
+  final VoidCallback? onAction;
+  final VoidCallback? onDismiss;
+  final String status;
+  final double? progress;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final download = FilledButton.icon(
+    final updateAction = FilledButton(
       style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-      icon: const Icon(Icons.download_rounded, size: 20),
-      onPressed: onDownload,
-      label: const Text('Скачать'),
+      onPressed: onAction,
+      child: Text(action),
     );
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -72,7 +78,7 @@ class _UpdateBanner extends StatelessWidget {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Semantics(
-                        liveRegion: true,
+                        liveRegion: progress == null,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -84,14 +90,17 @@ class _UpdateBanner extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              'Версия $version',
+                              status,
                               style: TextStyle(color: colors.onSurfaceVariant),
                             ),
                           ],
                         ),
                       ),
                     ),
-                    if (!compact) ...[const SizedBox(width: 8), download],
+                    if (!compact && progress == null) ...[
+                      const SizedBox(width: 8),
+                      updateAction,
+                    ],
                     IconButton(
                       tooltip: 'Скрыть до следующего запуска',
                       onPressed: onDismiss,
@@ -99,10 +108,18 @@ class _UpdateBanner extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (compact)
+                if (progress case final value?)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(48, 4, 8, 8),
+                    child: LinearProgressIndicator(
+                      value: value,
+                      semanticsLabel: 'Подготовка обновления',
+                    ),
+                  )
+                else if (compact)
                   Padding(
                     padding: const EdgeInsets.only(left: 48, top: 8),
-                    child: download,
+                    child: updateAction,
                   ),
               ],
             );
@@ -115,12 +132,18 @@ class _UpdateBanner extends StatelessWidget {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isWindows && await launchPreparedWindowsUpdate()) exit(0);
   runApp(
     WaveApp(
       initialPalette: await loadPlayerPalette(),
       loadUpdate: checkForAppUpdate,
     ),
   );
+  if (Platform.isWindows) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(markRunningWindowsUpdateReady());
+    });
+  }
 }
 
 class WaveApp extends StatefulWidget {
@@ -196,6 +219,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double _signalIntensity = .65;
   bool _signalSettingsOpen = false;
   AppUpdate? _availableUpdate;
+  double? _updateProgress;
+  bool _updateReady = false;
+  bool _applyingUpdate = false;
+  String? _updateError;
 
   ColorScheme get _colors => Theme.of(context).colorScheme;
 
@@ -212,18 +239,89 @@ class _PlayerScreenState extends State<PlayerScreen> {
     setState(() => _availableUpdate = update);
   }
 
-  Future<void> _openUpdate(Uri url) async {
-    String? error;
+  Future<void> _prepareUpdate(AppUpdate update) async {
+    if (_updateProgress != null) return;
+    setState(() {
+      _updateProgress = 0;
+      _updateError = null;
+    });
     try {
-      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
-        error = 'Браузер недоступен';
+      final cache = await getTemporaryDirectory();
+      final asset = File(
+        p.join(
+          cache.path,
+          'volna-updates',
+          Platform.isWindows ? '${update.version}.zip' : 'update.apk',
+        ),
+      );
+      await downloadAppUpdate(
+        update,
+        asset,
+        onProgress: (progress) {
+          if (!mounted ||
+              (progress * 100).floor() ==
+                  ((_updateProgress ?? 0) * 100).floor()) {
+            return;
+          }
+          setState(() => _updateProgress = progress);
+        },
+      );
+      if (Platform.isWindows) {
+        try {
+          await prepareWindowsUpdate(asset, update.version);
+        } finally {
+          await asset.delete();
+        }
       }
-    } on PlatformException catch (exception) {
-      debugPrint('Не удалось открыть обновление: ${exception.code}');
-      error = 'Не удалось запустить браузер';
+      if (mounted) setState(() => _updateReady = true);
+    } on Exception catch (error) {
+      debugPrint('Ошибка подготовки обновления: ${error.runtimeType}');
+      if (mounted) {
+        setState(
+          () => _updateError = 'Подготовка не удалась. Повторите попытку.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _updateProgress = null);
     }
-    if (!mounted || error == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+  }
+
+  Future<void> _applyUpdate() async {
+    if (_applyingUpdate) return;
+    setState(() {
+      _applyingUpdate = true;
+      _updateError = null;
+    });
+    try {
+      if (Platform.isWindows) {
+        if (await launchPreparedWindowsUpdate()) exit(0);
+        if (mounted) {
+          setState(() {
+            _updateReady = false;
+            _updateError = 'Запуск обновления не удался. Повторите подготовку.';
+          });
+        }
+      } else {
+        final result = await const MethodChannel('volna/update_install')
+            .invokeMethod<String>('install');
+        if (result == 'permissionRequired' && mounted) {
+          setState(
+            () => _updateError =
+                'Разрешите установку в настройках и вернитесь сюда.',
+          );
+        }
+      }
+    } on Exception catch (error) {
+      debugPrint('Ошибка установки обновления: ${error.runtimeType}');
+      if (mounted) {
+        setState(
+          () =>
+              _updateError = 'Не удалось открыть установку. Повторите попытку.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _applyingUpdate = false);
+    }
   }
 
   @override
@@ -328,10 +426,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         final update? => Padding(
                           padding: const EdgeInsets.only(bottom: 12),
                           child: _UpdateBanner(
-                            version: update.version,
-                            onDownload: () => _openUpdate(update.downloadUrl),
-                            onDismiss: () =>
-                                setState(() => _availableUpdate = null),
+                            action: _updateReady
+                                ? (Platform.isWindows
+                                      ? 'Перезапустить'
+                                      : 'Установить')
+                                : 'Обновить',
+                            status:
+                                _updateError ??
+                                switch (_updateProgress) {
+                                  1 => 'Проверяем пакет…',
+                                  final progress? =>
+                                    'Загружаем в фоне · ${(progress * 100).floor()}%',
+                                  null when _updateReady =>
+                                    'Версия ${update.version} готова к установке',
+                                  null => 'Версия ${update.version}',
+                                },
+                            progress: _updateProgress,
+                            onAction: _updateProgress != null || _applyingUpdate
+                                ? null
+                                : _updateReady
+                                ? _applyUpdate
+                                : () => _prepareUpdate(update),
+                            onDismiss:
+                                _updateProgress != null || _applyingUpdate
+                                ? null
+                                : () => setState(() => _availableUpdate = null),
                           ),
                         ),
                         null => const SizedBox.shrink(),
