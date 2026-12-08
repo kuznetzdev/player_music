@@ -55,6 +55,10 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 55));
         expect(painter().accentStrength, greaterThan(.25));
+        final crestProgress = painter().accentProgress;
+        expect(crestProgress, greaterThan(0));
+        await tester.pump(const Duration(milliseconds: 90));
+        expect(painter().accentProgress, greaterThan(crestProgress));
 
         await show(playing: false);
         final pausedPhase = painter().phase;

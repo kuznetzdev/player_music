@@ -170,6 +170,7 @@ class _SignalArtworkState extends State<SignalArtwork>
                   audioLevel: _audioMotion.value,
                   phase: _travel.value,
                   accentStrength: _accentStrength,
+                  accentProgress: _accent.isAnimating ? _accent.value : 0,
                   palette: palette,
                 ),
               ),
@@ -205,12 +206,14 @@ class SignalArtworkPainter extends CustomPainter {
     required this.phase,
     required this.palette,
     this.accentStrength = 0,
+    this.accentProgress = 0,
   });
 
   final SignalShape shape;
   final double audioLevel;
   final double phase;
   final double accentStrength;
+  final double accentProgress;
   final SignalArtworkPalette palette;
 
   @override
@@ -273,7 +276,9 @@ class SignalArtworkPainter extends CustomPainter {
   ) {
     final breath = 1 + energy * .06 + accentStrength * .035;
     final rotation =
-        (phase * math.pi * 2) + math.sin(phase * math.pi * 2) * .12;
+        (phase * math.pi * 2) +
+        math.sin(phase * math.pi * 2) * .12 +
+        accentStrength * .22;
     canvas.save();
     canvas.translate(center.dx, center.dy);
     canvas.rotate(rotation);
@@ -317,7 +322,13 @@ class SignalArtworkPainter extends CustomPainter {
       accent,
     );
     canvas.restore();
-    final recordRadius = radius * (.3 + energy * .025 + accentStrength * .03);
+    final recordRadius = radius * (.3 + energy * .025 + accentStrength * .08);
+    final recordOffset = Offset(
+      math.cos(accentProgress * math.pi * 2) * radius * accentStrength * .12,
+      math.sin(accentProgress * math.pi * 2) * radius * accentStrength * .12,
+    );
+    canvas.save();
+    canvas.translate(recordOffset.dx, recordOffset.dy);
     canvas.drawCircle(
       Offset.zero,
       recordRadius,
@@ -360,6 +371,7 @@ class SignalArtworkPainter extends CustomPainter {
       Paint()..color = palette.foreground.withValues(alpha: .75),
     );
     canvas.restore();
+    canvas.restore();
   }
 
   void _drawPrism(
@@ -375,7 +387,7 @@ class SignalArtworkPainter extends CustomPainter {
     final beat = accentStrength.clamp(0.0, 1.0);
     final breath = 1 + energy * .06 + beat * .025;
     final drift = math.sin(phase * math.pi * 2);
-    final separation = radius * (.035 + beat * .12);
+    final separation = radius * (.035 + beat * .42);
     final plates = <(Offset, List<Offset>, Color)>[
       (
         Offset(-separation * .12, -separation * .35),
@@ -483,52 +495,118 @@ class SignalArtworkPainter extends CustomPainter {
     Color secondary,
     Color accent,
   ) {
-    final width = math.min(center.dx - 12, radius * 2.2);
+    final width = math.max(0.0, center.dx - 9);
+    if (width == 0 || center.dy == 0) return;
     final amplitude =
-        math.min(radius * .38, center.dy * .72) *
-        (1 + energy * .22 + accentStrength * .14);
+        math.min(center.dy * .22, radius * .92) * (.28 + energy * .72);
     final travel = phase * math.pi * 2;
-    final crestX = -1 + (phase * 2 % 2);
-    for (var band = 0; band < 3; band++) {
-      final offsetY = (band - 1) * radius * .22;
-      final path = Path();
-      for (var i = 0; i <= 64; i++) {
-        final x = -1 + 2 * i / 64;
-        final envelope = .24 + .76 * math.pow(math.sin(math.pi * i / 64), .65);
+    final beat = accentStrength.clamp(0.0, 1.0);
+    final crestX = -.88 + accentProgress.clamp(0.0, 1.0) * 1.76;
+    final colors = [secondary, primary, accent];
+    for (var band = 0; band < colors.length; band++) {
+      final depth = band.toDouble();
+      final offsetY = (depth - 1) * center.dy * .16;
+      final bandAmplitude = amplitude * (1 - depth * .12);
+      final direction = band.isEven ? 1 : -1;
+      final bandPhase = travel * direction + depth * 1.2;
+      final bandCrestX = (crestX + (depth - 1) * .14).clamp(-.98, .98);
+      final points = <Offset>[];
+      for (var i = 0; i <= 80; i++) {
+        final t = i / 80;
+        final x = t * 2 - 1;
+        final taper = math.pow(math.sin(math.pi * t), .48).toDouble();
+        final carrier =
+            math.sin(x * math.pi * 1.25 - bandPhase) * .42 +
+            math.sin(x * math.pi * 2.15 + travel * (direction * 2) + depth) *
+                .16;
+        final distance = (x - bandCrestX) / .19;
+        final crest = beat * math.exp(-distance * distance * .5);
         final y =
-            math.sin(x * math.pi * 1.65 - travel + band * .72) *
-            amplitude *
-            envelope;
-        final distance = (x - crestX).abs();
-        final crest = accentStrength * math.exp(-distance * distance / .035);
-        final point = Offset(
-          center.dx + x * width,
-          center.dy + offsetY + y * (1 + crest * .85),
-        );
-        if (i == 0) {
-          path.moveTo(point.dx, point.dy);
-        } else {
-          path.lineTo(point.dx, point.dy);
-        }
+            center.dy +
+            offsetY +
+            taper * (-carrier * bandAmplitude - crest * center.dy * .33);
+        points.add(Offset(center.dx + x * width, y));
       }
-      final color = [secondary, primary, accent][band];
+      final thickness = center.dy * (.12 + energy * .055 + depth * .018);
+      final surface = Path()..moveTo(points.first.dx, points.first.dy);
+      for (final point in points.skip(1)) {
+        surface.lineTo(point.dx, point.dy);
+      }
+      for (final point in points.reversed) {
+        final t = (point.dx - (center.dx - width)) / (2 * width);
+        final taper = math.pow(math.sin(math.pi * t), .48).toDouble();
+        surface.lineTo(point.dx, point.dy + thickness * taper);
+      }
+      surface.close();
       canvas.drawPath(
-        path,
+        surface,
         Paint()
-          ..color = color.withValues(alpha: .16)
-          ..strokeWidth = 4.2
-          ..strokeCap = StrokeCap.round
-          ..style = PaintingStyle.stroke,
+          ..shader =
+              LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color.lerp(
+                    colors[band],
+                    palette.foreground,
+                    .2,
+                  )!.withValues(alpha: .96),
+                  Color.lerp(
+                    colors[band],
+                    palette.background,
+                    .32,
+                  )!.withValues(alpha: .86),
+                  palette.background.withValues(alpha: .38),
+                ],
+                stops: const [0, .48, 1],
+              ).createShader(
+                Rect.fromLTWH(
+                  center.dx - width,
+                  center.dy + offsetY - center.dy * .22,
+                  width * 2,
+                  center.dy * .5,
+                ),
+              ),
       );
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = color.withValues(alpha: band == 1 ? .88 : .64)
-          ..strokeWidth =
-              (band == 1 ? 1.35 : .95) + accentStrength * (band == 1 ? .8 : .25)
-          ..strokeCap = StrokeCap.round
-          ..style = PaintingStyle.stroke,
-      );
+      if (beat > .02) {
+        final crestStroke = Path();
+        var drawingCrest = false;
+        for (var i = 0; i < points.length; i++) {
+          final x = i / 80 * 2 - 1;
+          if ((x - bandCrestX).abs() > .2) {
+            drawingCrest = false;
+            continue;
+          }
+          final point = points[i];
+          if (drawingCrest) {
+            crestStroke.lineTo(point.dx, point.dy);
+          } else {
+            crestStroke.moveTo(point.dx, point.dy);
+            drawingCrest = true;
+          }
+        }
+        final crestColor = Color.lerp(colors[band], accent, .5)!;
+        canvas.save();
+        canvas.clipPath(surface);
+        canvas.drawPath(
+          crestStroke,
+          Paint()
+            ..color = crestColor.withValues(alpha: beat * .62)
+            ..strokeWidth = 3.2
+            ..strokeCap = StrokeCap.round
+            ..style = PaintingStyle.stroke
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+        );
+        canvas.drawPath(
+          crestStroke,
+          Paint()
+            ..color = crestColor.withValues(alpha: beat * .96)
+            ..strokeWidth = 1.35
+            ..strokeCap = StrokeCap.round
+            ..style = PaintingStyle.stroke,
+        );
+        canvas.restore();
+      }
     }
   }
 
@@ -593,5 +671,6 @@ class SignalArtworkPainter extends CustomPainter {
       audioLevel != oldDelegate.audioLevel ||
       phase != oldDelegate.phase ||
       accentStrength != oldDelegate.accentStrength ||
+      accentProgress != oldDelegate.accentProgress ||
       palette != oldDelegate.palette;
 }
