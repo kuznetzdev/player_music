@@ -19,7 +19,7 @@ class FakeAudioOutput implements AudioOutput {
   bool failPlay = false;
   bool failStop = false;
   bool disposed = false;
-  double level = .25;
+  List<double> spectrum = const [];
   double volume = 1;
   List<double> gains = [];
 
@@ -67,7 +67,7 @@ class FakeAudioOutput implements AudioOutput {
   bool get hasActiveVoice => active;
 
   @override
-  double get outputLevel => level;
+  List<double> get outputSpectrum => spectrum;
 
   @override
   void setEqualizerGains(List<double> gains) => this.gains = [...gains];
@@ -159,7 +159,6 @@ void main() {
     expect(player.isPlaying, isTrue);
     await player.togglePlayback();
     expect(audio.pauses, 1);
-    expect(player.audioLevel.value, 0);
     await player.togglePlayback();
     expect(audio.resumes, 1);
     await player.next();
@@ -170,6 +169,63 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(audio.disposed, isTrue);
   });
+
+  test(
+    'audio focus is requested on resume and released once on pause',
+    () async {
+      final audio = FakeAudioOutput();
+      var requests = 0;
+      var releases = 0;
+      final player = PlayerController(
+        audioOutput: audio,
+        requestAudioFocus: () async {
+          requests++;
+          return true;
+        },
+        releaseAudioFocus: () async => releases++,
+      );
+      await loadTwo(picker, player);
+      expect(requests, 1);
+      await player.pause();
+      await player.pause();
+      expect(releases, 1);
+      await player.resume();
+      await player.resume();
+      expect(requests, 2);
+      await player.stop();
+      expect(releases, 2);
+      player.dispose();
+    },
+  );
+
+  test('denied audio focus prevents playback', () async {
+    final audio = FakeAudioOutput();
+    final player = PlayerController(
+      audioOutput: audio,
+      requestAudioFocus: () async => false,
+    );
+    await loadTwo(picker, player);
+    expect(audio.sources, isEmpty);
+    expect(player.error, isNotNull);
+    player.dispose();
+  });
+
+  test(
+    'completion stays ready through auto-advance and clears at queue end',
+    () async {
+      final audio = FakeAudioOutput();
+      final player = PlayerController(audioOutput: audio);
+      await loadTwo(picker, player);
+      await finishTrack(audio);
+      expect(player.currentTrack?.name, 'two.mp3');
+      expect(player.isPlaying, isTrue);
+      expect(player.playbackCompleted, isFalse);
+      await finishTrack(audio);
+      expect(player.isPlaying, isFalse);
+      expect(player.playbackCompleted, isTrue);
+      player.dispose();
+    },
+  );
 
   test('cancel keeps queue; picker errors can be dismissed', () async {
     final audio = FakeAudioOutput();
@@ -480,9 +536,9 @@ void main() {
   });
 
   test(
-    'equalizer bounds gains and audio level follows output and pause',
+    'equalizer bounds gains and spectrum follows output and pause',
     () async {
-      final audio = FakeAudioOutput();
+      final audio = FakeAudioOutput()..spectrum = [0.2, 0.7];
       final player = PlayerController(audioOutput: audio);
       picker.files = [file('one.mp3', '/one.mp3')];
       await player.pickFiles();
@@ -492,9 +548,10 @@ void main() {
       expect(player.equalizerGains, [8, -8, 4, 0, 1]);
       expect(player.equalizerFrequencies, [60, 220, 1000, 4000, 12000]);
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(player.audioLevel.value, .25);
+      expect(player.audioSpectrum.value, [0.2, 0.7]);
+      expect(() => player.audioSpectrum.value[0] = 0, throwsUnsupportedError);
       await player.togglePlayback();
-      expect(player.audioLevel.value, 0);
+      expect(player.audioSpectrum.value, isEmpty);
       player.dispose();
     },
   );

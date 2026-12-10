@@ -127,72 +127,85 @@ class TransportControls extends StatelessWidget {
       ),
     );
 
-    final transportRow = Wrap(
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 12,
-      runSpacing: 8,
+    final playback = Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              tooltip: shortcuts
-                  ? 'Предыдущий трек (Ctrl+←)'
-                  : 'Предыдущий трек',
-              onPressed: onPrevious,
-              style: keyStyle,
-              icon: const Icon(Icons.skip_previous_rounded),
-            ),
-            const SizedBox(width: 8),
-            _PlayKey(
-              label: shortcuts ? '$playLabel (Ctrl+Space)' : playLabel,
-              playing: playing,
-              onPressed: onToggle,
-            ),
-            const SizedBox(width: 8),
-            IconButton(
-              tooltip: shortcuts ? 'Следующий трек (Ctrl+→)' : 'Следующий трек',
-              onPressed: onNext,
-              style: keyStyle,
-              icon: const Icon(Icons.skip_next_rounded),
-            ),
-          ],
+        IconButton(
+          tooltip: shortcuts ? 'Предыдущий трек (Ctrl+←)' : 'Предыдущий трек',
+          onPressed: onPrevious,
+          style: keyStyle,
+          icon: const Icon(Icons.skip_previous_rounded, size: 28),
         ),
-        Padding(
-          padding: const EdgeInsetsDirectional.only(start: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: repeatLabel,
-                isSelected: repeat != RepeatMode.off,
-                style: repeatStyle,
-                onPressed: onRepeat,
-                icon: Icon(
-                  repeat == RepeatMode.one
-                      ? Icons.repeat_one_rounded
-                      : Icons.repeat_rounded,
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                tooltip: shuffleEnabled
-                    ? 'Перемешивание включено'
-                    : 'Перемешивание выключено',
-                isSelected: shuffleEnabled,
-                style: shuffleStyle,
-                onPressed: onShuffle,
-                icon: const Icon(Icons.shuffle_rounded),
-              ),
-              const SizedBox(width: 8),
-              volumeButton,
-            ],
-          ),
+        const SizedBox(width: 8),
+        _PlayKey(
+          label: shortcuts ? '$playLabel (Ctrl+Space)' : playLabel,
+          playing: playing,
+          onPressed: onToggle,
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          tooltip: shortcuts ? 'Следующий трек (Ctrl+→)' : 'Следующий трек',
+          onPressed: onNext,
+          style: keyStyle,
+          icon: const Icon(Icons.skip_next_rounded, size: 28),
         ),
       ],
     );
-    return transportRow;
+    final secondary = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: repeatLabel,
+          isSelected: repeat != RepeatMode.off,
+          style: repeatStyle,
+          onPressed: onRepeat,
+          icon: Icon(
+            repeat == RepeatMode.one
+                ? Icons.repeat_one_rounded
+                : Icons.repeat_rounded,
+          ),
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          tooltip: shuffleEnabled
+              ? 'Перемешивание включено'
+              : 'Перемешивание выключено',
+          isSelected: shuffleEnabled,
+          style: shuffleStyle,
+          onPressed: onShuffle,
+          icon: const Icon(Icons.shuffle_rounded),
+        ),
+        const SizedBox(width: 8),
+        volumeButton,
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 520;
+        final content = compact
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [playback, const SizedBox(height: 8), secondary],
+              )
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [playback, const SizedBox(width: 24), secondary],
+              );
+        return DecoratedBox(
+          decoration: ShapeDecoration(
+            color: colors.surfaceContainerLow,
+            shape: BeveledRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: colors.outlineVariant),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+            child: Center(child: content),
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -283,15 +296,15 @@ class _PlayKeyState extends State<_PlayKey>
         child: Tooltip(
           message: widget.label,
           child: SizedBox(
-            width: 56,
-            height: 56,
+            width: 64,
+            height: 64,
             child: FilledButton(
               onPressed: widget.onPressed,
               style: FilledButton.styleFrom(
                 disabledBackgroundColor: colors.surfaceContainerHigh,
                 disabledForegroundColor: colors.onSurfaceVariant,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
+                shape: BeveledRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
                 ),
                 padding: EdgeInsets.zero,
                 animationDuration: Duration.zero,

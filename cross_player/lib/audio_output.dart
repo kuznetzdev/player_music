@@ -13,7 +13,7 @@ abstract interface class AudioOutput {
   Future<void> seek(Duration position);
   Duration get position;
   bool get hasActiveVoice;
-  double get outputLevel;
+  List<double> get outputSpectrum;
   void setEqualizerGains(List<double> gains);
   void setVolume(double volume);
   Future<void> dispose();
@@ -25,7 +25,7 @@ class SoLoudAudioOutput implements AudioOutput {
   String? _sourcePath;
   StreamSubscription<AudioVisualizationData>? _visualization;
   SoundHandle? _handle;
-  Float32List? _wave;
+  List<double> _spectrum = const [];
   bool _ownsEngine = false;
   bool _eqActive = false;
   double _volume = 1;
@@ -38,13 +38,22 @@ class SoLoudAudioOutput implements AudioOutput {
     }
     await _soloud.init(automaticCleanup: false);
     _ownsEngine = true;
+    _soloud.setFftDecibelRange(-76, -16);
+    _soloud.setFftSmoothing(0.3);
     _soloud.setVisualizationEnabled(
       true,
-      windowSize: 512,
-      kind: VisualizationKind.wave,
+      windowSize: 4096,
+      kind: VisualizationKind.fft,
     );
     _visualization ??= _soloud.audioVisualizationEvents.listen((data) {
-      _wave = data.waveData;
+      final fft = data.fftData;
+      _spectrum = fft == null
+          ? const []
+          : audioSpectrumFromFft(
+              fft,
+              sampleRate: _soloud.sampleRate,
+              windowSize: 4096,
+            );
     });
   }
 
@@ -61,7 +70,7 @@ class SoLoudAudioOutput implements AudioOutput {
     final source = _source;
     if (source == null) throw StateError('Audio source was not loaded.');
     _handle = _soloud.play(source);
-    _wave = null;
+    _spectrum = const [];
     return _soloud.getLength(source);
   }
 
@@ -72,11 +81,12 @@ class SoLoudAudioOutput implements AudioOutput {
       _soloud.stopAudioSource(source);
     }
     _handle = null;
-    _wave = null;
+    _spectrum = const [];
   }
 
   @override
   Future<void> pause() async {
+    _spectrum = const [];
     final handle = _handle;
     if (handle != null && _soloud.getIsValidVoiceHandle(handle)) {
       _soloud.setPause(handle, true);
@@ -93,6 +103,7 @@ class SoLoudAudioOutput implements AudioOutput {
 
   @override
   Future<void> seek(Duration position) async {
+    _spectrum = const [];
     final handle = _handle;
     if (handle == null || !_soloud.getIsValidVoiceHandle(handle)) return;
     _soloud.seek(handle, position);
@@ -114,11 +125,7 @@ class SoLoudAudioOutput implements AudioOutput {
   }
 
   @override
-  double get outputLevel {
-    final wave = _wave;
-    if (wave == null || wave.isEmpty) return 0;
-    return audioOutputLevel(wave, sampleRate: _soloud.sampleRate);
-  }
+  List<double> get outputSpectrum => _spectrum;
 
   @override
   void setEqualizerGains(List<double> gains) {
@@ -186,30 +193,41 @@ class SoLoudAudioOutput implements AudioOutput {
   }
 }
 
+const audioSpectrumBandCount = 24;
+
 @visibleForTesting
-double audioOutputLevel(Float32List wave, {required int sampleRate}) {
-  if (wave.isEmpty) return 0;
-
-  var sum = 0.0;
-  var lowPass = wave.first.toDouble();
-  var lowPassSum = 0.0;
-  var lowPassSquaredSum = 0.0;
-  final coefficient = sampleRate > 0
-      ? 1 - math.exp(-2 * math.pi * 150 / sampleRate)
-      : 0.0;
-
-  for (final sample in wave) {
-    final value = sample.toDouble();
-    sum += value * value;
-    lowPass += coefficient * (value - lowPass);
-    lowPassSum += lowPass;
-    lowPassSquaredSum += lowPass * lowPass;
+List<double> audioSpectrumFromFft(
+  Float32List fft, {
+  required int sampleRate,
+  required int windowSize,
+}) {
+  const minimumFrequency = 30.0;
+  const maximumFrequency = 16000.0;
+  if (fft.isEmpty || sampleRate <= 0 || windowSize <= 0) {
+    return List<double>.filled(audioSpectrumBandCount, 0);
   }
 
-  final mean = lowPassSum / wave.length;
-  final lowFrequencyRms = math.sqrt(
-    math.max(0, lowPassSquaredSum / wave.length - mean * mean),
-  );
-  final rms = math.sqrt(sum / wave.length);
-  return ((rms + lowFrequencyRms * 0.75) * 2).clamp(0.0, 1.0);
+  final nyquist = sampleRate / 2;
+  final upperFrequency = math.min(maximumFrequency, nyquist);
+  final result = List<double>.filled(audioSpectrumBandCount, 0);
+  if (upperFrequency <= minimumFrequency) return result;
+
+  final logRange = math.log(upperFrequency / minimumFrequency);
+  for (var band = 0; band < audioSpectrumBandCount; band++) {
+    final low =
+        minimumFrequency * math.exp(logRange * band / audioSpectrumBandCount);
+    final high =
+        minimumFrequency *
+        math.exp(logRange * (band + 1) / audioSpectrumBandCount);
+    var peak = 0.0;
+    for (var bin = 1; bin < fft.length; bin++) {
+      final frequency = bin * sampleRate / windowSize;
+      if (frequency < low) continue;
+      if (frequency >= high) break;
+      final magnitude = fft[bin].toDouble();
+      if (magnitude.isFinite) peak = math.max(peak, magnitude);
+    }
+    result[band] = peak.clamp(0.0, 1.0).toDouble();
+  }
+  return result;
 }

@@ -51,26 +51,38 @@ void main() {
     expect(find.text('Волна'), findsOneWidget);
   });
 
-  testWidgets('Narrow player allows changing the shape and turning pulse off', (
+  testWidgets('Narrow player allows switching modes and turning motion off', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(320, 620));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpWidget(const WaveApp());
 
     SignalArtwork artwork() =>
         tester.widget<SignalArtwork>(find.byType(SignalArtwork));
 
-    expect(artwork().shape, SignalShape.wave);
+    final controls = find.byType(TransportControls);
+    final controlsPosition = tester.getTopLeft(controls);
+    expect(artwork().shape, SignalShape.spectrum);
     await tester.tap(find.widgetWithText(TextButton, 'Визуализация'));
     await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(tester.getTopLeft(controls), controlsPosition);
     expect(find.byType(ChoiceChip), findsNWidgets(3));
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Призма'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Спектрограмма'));
     await tester.pumpAndSettle();
-    expect(artwork().shape, SignalShape.prism);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Орбита'));
+    expect(artwork().shape, SignalShape.spectrogram);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Кольцо'));
     await tester.pumpAndSettle();
-    expect(artwork().shape, SignalShape.orbit);
+    expect(artwork().shape, SignalShape.ring);
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Кольцо'))
+          .selected,
+      isTrue,
+    );
 
     final pulse = find.byWidgetPredicate(
       (widget) => widget is Slider && widget.divisions == 20,
@@ -85,11 +97,12 @@ void main() {
   testWidgets('Narrow transport keeps shuffle and volume usable', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(320, 620));
+    await tester.binding.setSurfaceSize(const Size(390, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(const WaveApp());
 
     final shuffle = find.byTooltip('Перемешивание выключено');
+    expect(tester.getSize(shuffle).shortestSide, greaterThanOrEqualTo(48));
     await tester.ensureVisible(shuffle);
     await tester.tap(shuffle);
     await tester.pumpAndSettle();

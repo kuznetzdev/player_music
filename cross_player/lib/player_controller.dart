@@ -22,12 +22,17 @@ class Track {
 }
 
 class PlayerController extends ChangeNotifier {
-  PlayerController({AudioOutput? audioOutput})
-    : _audio = audioOutput ?? SoLoudAudioOutput();
+  PlayerController({
+    AudioOutput? audioOutput,
+    this.requestAudioFocus,
+    this.releaseAudioFocus,
+  }) : _audio = audioOutput ?? SoLoudAudioOutput();
 
   final AudioOutput _audio;
+  final Future<bool> Function()? requestAudioFocus;
+  final Future<void> Function()? releaseAudioFocus;
   final List<Track> _tracks = [];
-  final ValueNotifier<double> _audioLevel = ValueNotifier(0);
+  final ValueNotifier<List<double>> _audioSpectrum = ValueNotifier(const []);
   Future<void> _pending = Future.value();
   Future<void>? _initializing;
   Timer? _pollTimer;
@@ -58,11 +63,12 @@ class PlayerController extends ChangeNotifier {
   List<int> get equalizerFrequencies => _equalizerBands;
   bool get hasPrevious => _neighbor(-1) != null;
   bool get hasNext => _neighbor(1) != null;
-  ValueListenable<double> get audioLevel => _audioLevel;
+  ValueListenable<List<double>> get audioSpectrum => _audioSpectrum;
   List<double> get equalizerGains => List.unmodifiable(_equalizerGains);
   Duration position = Duration.zero;
   Duration duration = Duration.zero;
   bool isPlaying = false;
+  bool playbackCompleted = false;
   String? error;
 
   Future<void> pickFiles() => _run(() async {
@@ -214,14 +220,19 @@ class PlayerController extends ChangeNotifier {
     if (index < 0 || index >= _tracks.length) return;
     final revision = selectionRevision ?? _selectionRevision;
     if (revision != _selectionRevision) return;
+    final requestFocus = requestAudioFocus;
+    if (requestFocus != null && !await requestFocus()) {
+      throw StateError('Audio focus was denied.');
+    }
     await _ensureAudio();
     if (_disposed || revision != _selectionRevision) return;
     await _audio.stop();
     if (_disposed) return;
     _playbackRevision++;
     _completionScheduled = false;
+    playbackCompleted = false;
     _stopPolling();
-    _setAudioLevel(0);
+    _setAudioSpectrum(const []);
     isPlaying = false;
     position = Duration.zero;
     duration = Duration.zero;
@@ -257,24 +268,68 @@ class PlayerController extends ChangeNotifier {
   Future<void> togglePlayback() => _run(() async {
     if (currentTrack == null) return;
     if (isPlaying) {
-      await _audio.pause();
-      isPlaying = false;
-      _stopPolling();
-      _setAudioLevel(0);
+      await _pausePlayback();
     } else if (!_audio.hasActiveVoice ||
         (duration > Duration.zero && position >= duration)) {
       await _playTrack(currentIndex);
     } else {
-      await _audio.resume();
-      isPlaying = true;
-      _startPolling();
+      await _resumePlayback();
     }
-    _notify();
   });
+
+  Future<void> pause({bool releaseFocus = true}) =>
+      _run(() => _pausePlayback(releaseFocus: releaseFocus));
+
+  Future<void> resume({bool requestFocus = true}) =>
+      _run(() => _resumePlayback(requestFocus: requestFocus));
+
+  Future<void> _pausePlayback({bool releaseFocus = true}) async {
+    if (!isPlaying) return;
+    await _audio.pause();
+    isPlaying = false;
+    _stopPolling();
+    _setAudioSpectrum(const []);
+    _notify();
+    if (releaseFocus) await _releaseFocus();
+  }
+
+  Future<void> _resumePlayback({bool requestFocus = true}) async {
+    if (currentTrack == null || isPlaying) return;
+    if (!_audio.hasActiveVoice ||
+        (duration > Duration.zero && position >= duration)) {
+      await _playTrack(currentIndex);
+      return;
+    }
+    final activateFocus = requestAudioFocus;
+    if (requestFocus && activateFocus != null && !await activateFocus()) {
+      throw StateError('Audio focus was denied.');
+    }
+    await _audio.resume();
+    isPlaying = true;
+    _startPolling();
+    _notify();
+  }
 
   Future<void> previous() => _move(-1);
 
   Future<void> next() => _move(1);
+
+  Future<void> stop() {
+    ++_selectionRevision;
+    _requestedTrackIndex = null;
+    return _run(() async {
+      await _audio.stop();
+      ++_playbackRevision;
+      _completionScheduled = true;
+      playbackCompleted = false;
+      isPlaying = false;
+      position = Duration.zero;
+      _stopPolling();
+      _setAudioSpectrum(const []);
+      _notify();
+      await _releaseFocus();
+    });
+  }
 
   Future<void> _move(int offset) {
     final revision = _selectionRevision;
@@ -320,6 +375,7 @@ class PlayerController extends ChangeNotifier {
         : value;
     await _audio.seek(bounded);
     position = bounded;
+    _setAudioSpectrum(const []);
     _notify();
   });
 
@@ -350,7 +406,7 @@ class PlayerController extends ChangeNotifier {
         _stopPolling();
         isPlaying = false;
         position = duration;
-        _setAudioLevel(0);
+        _setAudioSpectrum(const []);
         _notify();
         if (!_completionScheduled) {
           _completionScheduled = true;
@@ -359,7 +415,7 @@ class PlayerController extends ChangeNotifier {
         return;
       }
       position = _audio.position;
-      _setAudioLevel(_audio.outputLevel);
+      _setAudioSpectrum(_audio.outputSpectrum);
     } catch (exception, stack) {
       _streamError(exception, stack);
     } finally {
@@ -386,7 +442,9 @@ class PlayerController extends ChangeNotifier {
       await _playTrack(nextIndex);
     } else {
       position = duration;
+      playbackCompleted = true;
       _notify();
+      await _releaseFocus();
     }
   }
 
@@ -404,6 +462,7 @@ class PlayerController extends ChangeNotifier {
       } catch (exception, stack) {
         debugPrint('Ошибка плеера: $exception\n$stack');
         error = 'Не удалось открыть файл или управлять воспроизведением.';
+        await _releaseFocus();
         _notify();
       }
     });
@@ -416,13 +475,24 @@ class PlayerController extends ChangeNotifier {
     error = 'Ошибка воспроизведения аудиофайла.';
     isPlaying = false;
     _stopPolling();
-    _setAudioLevel(0);
+    _setAudioSpectrum(const []);
+    unawaited(_releaseFocus());
     _notify();
   }
 
-  void _setAudioLevel(double value) {
-    final bounded = value.clamp(0.0, 1.0).toDouble();
-    if (_audioLevel.value != bounded) _audioLevel.value = bounded;
+  void _setAudioSpectrum(List<double> value) {
+    if (listEquals(_audioSpectrum.value, value)) return;
+    _audioSpectrum.value = List.unmodifiable(value);
+  }
+
+  Future<void> _releaseFocus() async {
+    final releaseFocus = releaseAudioFocus;
+    if (releaseFocus == null) return;
+    try {
+      await releaseFocus();
+    } catch (exception, stack) {
+      debugPrint('Не удалось освободить аудиофокус: $exception\n$stack');
+    }
   }
 
   void _notify() {
@@ -433,7 +503,7 @@ class PlayerController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _stopPolling();
-    _setAudioLevel(0);
+    _setAudioSpectrum(const []);
     unawaited(
       _pending.whenComplete(_audio.dispose).catchError((
         Object error,
@@ -442,7 +512,7 @@ class PlayerController extends ChangeNotifier {
         debugPrint('Ошибка освобождения плеера: $error\n$stack');
       }),
     );
-    _audioLevel.dispose();
+    _audioSpectrum.dispose();
     super.dispose();
   }
 }

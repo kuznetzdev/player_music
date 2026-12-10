@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'app_updates.dart';
+import 'audio_service_handler.dart';
 import 'palette_preferences.dart';
 import 'player_controller.dart';
 import 'player_themes.dart';
@@ -133,8 +136,36 @@ class _UpdateBanner extends StatelessWidget {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isWindows && await launchPreparedWindowsUpdate()) exit(0);
+  if (Platform.isAndroid) {
+    final session = await AudioSession.instance;
+    await session.configure(const AudioSessionConfiguration.music());
+    late final SoLoudAudioHandler handler;
+    final androidPlayer = PlayerController(
+      requestAudioFocus: () => handler.requestAudioFocus(),
+      releaseAudioFocus: () => session.setActive(false),
+    );
+    await AudioService.init(
+      builder: () => handler = SoLoudAudioHandler(androidPlayer, session),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'dev.kuznetz.volna.playback',
+        androidNotificationChannelName: 'Воспроизведение',
+        androidNotificationOngoing: false,
+        androidStopForegroundOnPause: false,
+      ),
+    );
+    runApp(
+      WaveApp(
+        playerController: androidPlayer,
+        initialPalette: await loadPlayerPalette(),
+        loadUpdate: checkForAppUpdate,
+      ),
+    );
+    return;
+  }
+  final playerController = PlayerController();
   runApp(
     WaveApp(
+      playerController: playerController,
       initialPalette: await loadPlayerPalette(),
       loadUpdate: checkForAppUpdate,
     ),
@@ -151,10 +182,12 @@ class WaveApp extends StatefulWidget {
     super.key,
     this.initialPalette = PlayerPalette.neon,
     this.loadUpdate,
+    this.playerController,
   });
 
   final PlayerPalette initialPalette;
   final Future<AppUpdate?> Function()? loadUpdate;
+  final PlayerController? playerController;
 
   @override
   State<WaveApp> createState() => _WaveAppState();
@@ -183,6 +216,7 @@ class _WaveAppState extends State<WaveApp> {
           ? Duration.zero
           : const Duration(milliseconds: 180),
       home: PlayerScreen(
+        controller: widget.playerController,
         palette: _palette,
         onPaletteSelected: _selectPalette,
         loadUpdate: widget.loadUpdate,
@@ -197,25 +231,27 @@ class PlayerScreen extends StatefulWidget {
     required this.palette,
     required this.onPaletteSelected,
     this.loadUpdate,
+    this.controller,
   });
 
   final PlayerPalette palette;
   final ValueChanged<PlayerPalette> onPaletteSelected;
   final Future<AppUpdate?> Function()? loadUpdate;
+  final PlayerController? controller;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  final player = PlayerController();
+  late final PlayerController player;
   final _queueScroll = ScrollController();
   final _queueSearch = TextEditingController();
   final _queueSearchFocus = FocusNode();
   List<int> _queueMatches = const [];
   String _queueMatchQuery = '';
   int _queueMatchTrackCount = -1;
-  SignalShape _signalShape = SignalShape.wave;
+  SignalShape _signalShape = SignalShape.spectrum;
   double _signalIntensity = .65;
   bool _signalSettingsOpen = false;
   AppUpdate? _availableUpdate;
@@ -229,6 +265,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    player = widget.controller ?? PlayerController();
     final load = widget.loadUpdate;
     if (load != null) unawaited(_loadUpdate(load));
   }
@@ -527,6 +564,62 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ),
   );
 
+  Future<void> _showSignalSettings({required bool wide}) async {
+    if (wide) {
+      setState(() => _signalSettingsOpen = !_signalSettingsOpen);
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      backgroundColor: _colors.surfaceContainerHigh,
+      constraints: const BoxConstraints(maxWidth: 560),
+      builder: (sheetContext) {
+        final height = MediaQuery.sizeOf(sheetContext).height;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: height * .8),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              0,
+              16,
+              16 + MediaQuery.viewInsetsOf(sheetContext).bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Настроить визуализацию',
+                        style: Theme.of(sheetContext).textTheme.titleMedium,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Закрыть',
+                      onPressed: () => Navigator.pop(sheetContext),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+                StatefulBuilder(
+                  builder: (_, refresh) => _signalSettings(refresh: refresh),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _header({required bool shortcuts, required bool wide}) => Wrap(
     alignment: WrapAlignment.spaceBetween,
     crossAxisAlignment: WrapCrossAlignment.center,
@@ -716,7 +809,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 children: [
                   SignalArtwork(
                     playing: isPlaying,
-                    level: player.audioLevel,
+                    spectrum: player.audioSpectrum,
+                    trackKey: track?.path,
                     shape: _signalShape,
                     intensity: _signalIntensity,
                   ),
@@ -724,7 +818,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     bottom: 6,
                     right: 8,
                     child: Semantics(
-                      expanded: _signalSettingsOpen,
+                      expanded: wide && _signalSettingsOpen,
                       child: TextButton.icon(
                         style: TextButton.styleFrom(
                           foregroundColor: _colors.onSurface,
@@ -734,11 +828,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           minimumSize: const Size(48, 48),
                           side: BorderSide(color: _colors.outlineVariant),
                         ),
-                        onPressed: () => setState(
-                          () => _signalSettingsOpen = !_signalSettingsOpen,
-                        ),
+                        onPressed: () => _showSignalSettings(wide: wide),
                         icon: Icon(
-                          _signalSettingsOpen
+                          wide && _signalSettingsOpen
                               ? Icons.expand_less_rounded
                               : Icons.tune_rounded,
                           size: 18,
@@ -751,7 +843,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
           ),
-          if (_signalSettingsOpen) _signalSettings(),
+          if (wide)
+            AnimatedSize(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              alignment: Alignment.topCenter,
+              curve: Curves.easeOutCubic,
+              child: _signalSettingsOpen
+                  ? _signalSettings()
+                  : const SizedBox.shrink(),
+            ),
           Padding(
             padding: EdgeInsets.fromLTRB(
               wide ? 14 : 6,
@@ -833,49 +935,56 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  Widget _signalSettings() => Padding(
-    padding: const EdgeInsets.fromLTRB(6, 12, 6, 0),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('Форма'),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 8,
-            runSpacing: 2,
-            children: [
-              for (final shape in SignalShape.values)
-                ChoiceChip(
-                  label: Text(switch (shape) {
-                    SignalShape.orbit => 'Орбита',
-                    SignalShape.prism => 'Призма',
-                    SignalShape.wave => 'Волна',
-                  }),
-                  selected: _signalShape == shape,
-                  onSelected: (_) => setState(() => _signalShape = shape),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              const Expanded(child: Text('Сила пульсации')),
-              Text('${(_signalIntensity * 100).round()}%'),
-            ],
-          ),
-          Slider(
-            value: _signalIntensity,
-            divisions: 20,
-            semanticFormatterCallback: (value) =>
-                'Сила пульсации, ${(value * 100).round()}%',
-            onChanged: (value) => setState(() => _signalIntensity = value),
-          ),
-        ],
+  Widget _signalSettings({StateSetter? refresh}) {
+    void change(VoidCallback update) {
+      setState(update);
+      refresh?.call(() {});
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 12, 6, 0),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Режим'),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 2,
+              children: [
+                for (final shape in SignalShape.values)
+                  ChoiceChip(
+                    label: Text(switch (shape) {
+                      SignalShape.spectrum => 'Спектр',
+                      SignalShape.spectrogram => 'Спектрограмма',
+                      SignalShape.ring => 'Кольцо',
+                    }),
+                    selected: _signalShape == shape,
+                    onSelected: (_) => change(() => _signalShape = shape),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Expanded(child: Text('Интенсивность')),
+                Text('${(_signalIntensity * 100).round()}%'),
+              ],
+            ),
+            Slider(
+              value: _signalIntensity,
+              divisions: 20,
+              semanticFormatterCallback: (value) =>
+                  'Интенсивность визуализации, ${(value * 100).round()}%',
+              onChanged: (value) => change(() => _signalIntensity = value),
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Future<void> _showEqualizer() async {
     final narrow = MediaQuery.sizeOf(context).width < 600;
@@ -905,22 +1014,41 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _trackName(Track? track, {required bool wide}) {
     final title = track?.name ?? 'Нет треков';
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Semantics(
       label: title,
       liveRegion: true,
       excludeSemantics: true,
-      child: Text(
-        title,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: _colors.onSurface,
-          fontFamily: 'Tektur',
-          fontSize: wide ? 27 : 22,
-          fontVariations: wide ? null : const [FontVariation('wdth', 94)],
-          height: 1.16,
-          fontWeight: FontWeight.w600,
-          letterSpacing: wide ? -.2 : -.3,
+      child: AnimatedSwitcher(
+        duration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 190),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, .08),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+        child: Text(
+          title,
+          key: ValueKey(track?.path),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: _colors.onSurface,
+            fontFamily: 'Tektur',
+            fontSize: wide ? 27 : 22,
+            fontVariations: wide ? null : const [FontVariation('wdth', 94)],
+            height: 1.16,
+            fontWeight: FontWeight.w600,
+            letterSpacing: wide ? -.2 : -.3,
+          ),
         ),
       ),
     );

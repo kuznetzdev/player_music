@@ -3,93 +3,186 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  for (final shape in SignalShape.values) {
-    testWidgets(
-      '${shape.name} follows audio and stops when motion is disabled',
-      (tester) async {
-        final level = ValueNotifier(0.0);
-        addTearDown(level.dispose);
+  testWidgets('renders per-band levels and records prism history', (
+    tester,
+  ) async {
+    final spectrum = ValueNotifier<List<double>>(List<double>.filled(24, 0));
+    addTearDown(spectrum.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SizedBox(
+          width: 340,
+          height: 220,
+          child: SignalArtwork(
+            playing: true,
+            shape: SignalShape.spectrogram,
+            spectrum: spectrum,
+            trackKey: 'one',
+          ),
+        ),
+      ),
+    );
+    spectrum.value = [
+      for (var i = 0; i < 24; i++) i == 2 || i == 17 ? .9 : .05,
+    ];
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    SignalArtworkPainter painter() =>
+        tester
+                .widget<CustomPaint>(
+                  find.byWidgetPredicate(
+                    (widget) =>
+                        widget is CustomPaint &&
+                        widget.painter is SignalArtworkPainter,
+                  ),
+                )
+                .painter!
+            as SignalArtworkPainter;
+    expect(painter().bands[2], greaterThan(painter().bands[3]));
+    expect(painter().bands[17], greaterThan(painter().bands[16]));
+    expect(painter().history, isNotEmpty);
+    expect(painter().historyOffset, greaterThan(0));
+    expect(painter().historyOffset, lessThan(1));
+    expect(tester.takeException(), isNull);
+  });
 
-        Future<void> show({
-          bool playing = true,
-          bool reduceMotion = false,
-          double intensity = 1,
-        }) => tester.pumpWidget(
-          MediaQuery(
-            data: MediaQueryData(disableAnimations: reduceMotion),
-            child: Directionality(
-              textDirection: TextDirection.ltr,
-              child: SizedBox(
+  testWidgets(
+    'clears track history and settles while paused or reduced motion',
+    (tester) async {
+      final spectrum = ValueNotifier<List<double>>(List<double>.filled(24, .8));
+      addTearDown(spectrum.dispose);
+      var playing = true;
+      var reduceMotion = false;
+      var tickerEnabled = true;
+      var trackKey = 'first';
+      Future<void> show() => tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(disableAnimations: reduceMotion),
+          child: TickerMode(
+            enabled: tickerEnabled,
+            child: MaterialApp(
+              home: SizedBox(
                 width: 320,
-                height: 150,
+                height: 160,
                 child: SignalArtwork(
-                  shape: shape,
                   playing: playing,
-                  level: level,
-                  intensity: intensity,
+                  spectrum: spectrum,
+                  trackKey: trackKey,
+                  shape: SignalShape.spectrum,
+                  intensity: 1,
                 ),
               ),
             ),
           ),
-        );
+        ),
+      );
+      SignalArtworkPainter painter() =>
+          tester
+                  .widget<CustomPaint>(
+                    find.byWidgetPredicate(
+                      (widget) =>
+                          widget is CustomPaint &&
+                          widget.painter is SignalArtworkPainter,
+                    ),
+                  )
+                  .painter!
+              as SignalArtworkPainter;
 
-        SignalArtworkPainter painter() =>
-            tester.widget<CustomPaint>(find.byType(CustomPaint)).painter!
-                as SignalArtworkPainter;
+      await show();
+      await tester.pump(const Duration(milliseconds: 90));
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(painter().bands.first, greaterThan(0));
+      expect(painter().history, isNotEmpty);
+      trackKey = 'second';
+      await show();
+      expect(painter().history, isEmpty);
+      await tester.pump(const Duration(milliseconds: 90));
+      final pausedBands = List<double>.of(painter().bands);
+      final pausedHistory = painter().history;
 
-        await show();
-        await tester.pump(const Duration(milliseconds: 450));
-        expect(painter().phase, 0);
-        expect(painter().audioLevel, 0);
+      playing = false;
+      await show();
+      await tester.pump(const Duration(seconds: 2));
+      expect(painter().bands, pausedBands);
+      expect(painter().history, pausedHistory);
 
-        level.value = .2;
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 480));
-        final phase = painter().phase;
-        expect(painter().audioLevel, greaterThan(0));
-        expect(painter().accentStrength, 0);
-        await tester.pump(const Duration(milliseconds: 110));
-        expect(painter().phase, isNot(phase));
+      playing = true;
+      reduceMotion = true;
+      await show();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(painter().bands.every((value) => value == .8), isTrue);
+      expect(painter().peaks, painter().bands);
+      expect(painter().history, isEmpty);
+      expect(painter().kick, 0);
+      spectrum.value = List<double>.filled(24, .45);
+      await tester.pump();
+      expect(painter().bands.every((value) => value == .45), isTrue);
 
-        level.value = .85;
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 55));
-        expect(painter().accentStrength, greaterThan(.25));
-        final crestProgress = painter().accentProgress;
-        expect(crestProgress, greaterThan(0));
-        await tester.pump(const Duration(milliseconds: 90));
-        expect(painter().accentProgress, greaterThan(crestProgress));
+      reduceMotion = false;
+      await show();
+      await tester.pump(const Duration(milliseconds: 90));
+      tickerEnabled = false;
+      await show();
+      expect(painter().bands.every((value) => value == 0), isTrue);
+      expect(painter().history, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      expect(painter().bands.every((value) => value == 0), isTrue);
+    },
+  );
 
-        await show(playing: false);
-        final pausedPhase = painter().phase;
-        await tester.pump(const Duration(milliseconds: 480));
-        expect(painter().phase, pausedPhase);
-        expect(painter().audioLevel, 0);
-        expect(painter().accentStrength, 0);
-
-        await show(intensity: 0);
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(painter().phase, pausedPhase);
-        expect(painter().audioLevel, 0);
-        expect(painter().accentStrength, 0);
-
-        await show(reduceMotion: true);
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(painter().phase, pausedPhase);
-        expect(painter().audioLevel, 0);
-        expect(painter().accentStrength, 0);
-
-        await show();
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(painter().phase, isNot(pausedPhase));
-        level.value = 0;
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 450));
-        final silentPhase = painter().phase;
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(painter().phase, silentPhase);
-        expect(painter().audioLevel, 0);
-      },
-    );
+  for (final size in [
+    const Size(320, 145),
+    const Size(390, 220),
+    const Size(900, 360),
+  ]) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'all shapes fit at ${size.width}x${size.height} in $brightness theme',
+        (tester) async {
+          final spectrum = ValueNotifier<List<double>>(
+            List<double>.filled(24, .3),
+          );
+          addTearDown(spectrum.dispose);
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          for (final shape in SignalShape.values) {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: ThemeData(
+                  useMaterial3: true,
+                  colorScheme: ColorScheme.fromSeed(
+                    seedColor: Colors.cyan,
+                    brightness: brightness,
+                  ),
+                ),
+                home: SizedBox.expand(
+                  child: SignalArtwork(
+                    playing: true,
+                    shape: shape,
+                    spectrum: spectrum,
+                  ),
+                ),
+              ),
+            );
+            await tester.pump(const Duration(milliseconds: 100));
+            final painter =
+                tester
+                        .widget<CustomPaint>(
+                          find.byWidgetPredicate(
+                            (widget) =>
+                                widget is CustomPaint &&
+                                widget.painter is SignalArtworkPainter,
+                          ),
+                        )
+                        .painter!
+                    as SignalArtworkPainter;
+            expect(painter.bands, hasLength(24));
+            expect(tester.takeException(), isNull);
+          }
+        },
+      );
+    }
   }
 }
