@@ -8,6 +8,8 @@ permissions:
 jobs:
   media:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_AVD_HOME: /tmp/volna-avd
     timeout-minutes: 25
     steps:
       - name: Prepare Android 14
@@ -18,6 +20,7 @@ jobs:
           sudo chmod g+rw /dev/kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_5
       - name: Wait for release build
         env:
