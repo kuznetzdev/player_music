@@ -51,6 +51,7 @@ jobs:
           PY
           adb push Ocean.wav /sdcard/Download/Ocean.wav
           adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/Ocean.wav
+          adb shell am force-stop com.google.android.apps.nexuslauncher
           adb shell monkey -p dev.kuznetz.volna.preview 1
           sleep 14
           python3 - <<'PY'
@@ -58,11 +59,11 @@ jobs:
           def adb(*args):
               return subprocess.check_output(['adb','shell',*args])
           def tap(label):
-              for attempt in range(7):
+              for attempt in range(3):
                   time.sleep(2)
                   adb('uiautomator','dump','/sdcard/ui.xml')
                   nodes=list(ET.fromstring(adb('cat','/sdcard/ui.xml')).iter('node'))
-                  wait=next((n for n in nodes if n.get('text')=='Wait'),None)
+                  wait=next((n for n in nodes if n.get('text')=='Close app'),None)
                   if wait is not None:
                       a,b,c,d=map(int,re.findall(r'\d+',wait.get('bounds')))
                       adb('input','tap',str((a+c)//2),str((b+d)//2))
@@ -84,8 +85,9 @@ jobs:
               tap('Ocean')
           PY
           sleep 5
+          sleep 9
           adb exec-out screencap -p > player.png
-          adb shell input keyevent HOME
+          adb shell am start -a android.settings.SETTINGS
           sleep 3
           adb shell cmd statusbar expand-notifications
           sleep 2
