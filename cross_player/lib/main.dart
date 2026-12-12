@@ -149,6 +149,7 @@ Future<void> main() async {
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'dev.kuznetz.volna.playback',
         androidNotificationChannelName: 'Воспроизведение',
+        androidNotificationIcon: 'drawable/volna_notification',
         androidNotificationOngoing: false,
         androidStopForegroundOnPause: false,
       ),
@@ -430,8 +431,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 760;
-          final artworkHeight = (constraints.maxHeight * (wide ? .41 : .25))
-              .clamp(140.0, wide ? 288.0 : 226.0)
+          final artworkHeight = (constraints.maxHeight * (wide ? .44 : .31))
+              .clamp(140.0, wide ? 320.0 : 284.0)
               .toDouble();
           final queueHeight = (constraints.maxHeight - 140)
               .clamp(290.0, 532.0)
@@ -629,13 +630,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _VolnaIcon(size: wide ? 42 : 34),
+          Icon(
+            Icons.graphic_eq_rounded,
+            color: _colors.primary,
+            size: wide ? 40 : 32,
+          ),
           SizedBox(width: wide ? 10 : 7),
           Text(
             'Волна',
             style: TextStyle(
               color: _colors.onSurface,
-              fontFamily: 'Tektur',
+
               fontSize: wide ? 27 : 23,
               fontWeight: FontWeight.w700,
               letterSpacing: -.4,
@@ -681,17 +686,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 constraints: const BoxConstraints(minHeight: 48),
                 padding: EdgeInsets.symmetric(horizontal: wide ? 16 : 10),
                 decoration: BoxDecoration(
-                  color: _colors.primaryContainer,
-                  border: Border.all(color: _colors.outlineVariant),
+                  color: _colors.primary,
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.add_rounded, size: wide ? 21 : 18),
+                    Icon(Icons.add_rounded, color: _colors.onPrimary, size: 21),
                     const SizedBox(width: 6),
-                    Text('Добавить'),
-                    const Icon(Icons.arrow_drop_down_rounded, size: 20),
+                    Text(
+                      'Добавить',
+                      style: TextStyle(
+                        color: _colors.onPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -744,7 +753,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
         padding: EdgeInsets.symmetric(horizontal: wide ? 12 : 6),
         decoration: BoxDecoration(
-          border: Border.all(color: _colors.outlineVariant),
+          color: _colors.surfaceContainerLow,
           borderRadius: radius,
         ),
         child: Row(
@@ -796,12 +805,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         : 'На паузе';
 
     return Padding(
-      padding: EdgeInsets.all(wide ? 14 : 10),
+      padding: EdgeInsets.all(wide ? 12 : 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(28),
             child: SizedBox(
               height: artworkHeight,
               child: Stack(
@@ -826,7 +835,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             alpha: .94,
                           ),
                           minimumSize: const Size(48, 48),
-                          side: BorderSide(color: _colors.outlineVariant),
+                          shape: const StadiumBorder(),
                         ),
                         onPressed: () => _showSignalSettings(wide: wide),
                         icon: Icon(
@@ -864,8 +873,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _trackName(track, wide: wide),
-                const SizedBox(height: 5),
+                Row(
+                  children: [
+                    Expanded(child: _trackName(track, wide: wide)),
+                    const SizedBox(width: 8),
+                    IconButton.filledTonal(
+                      tooltip: 'Эквалайзер',
+                      onPressed: _showEqualizer,
+                      icon: const Icon(Icons.equalizer_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
                 Row(
                   children: [
                     Container(
@@ -900,20 +919,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   onSeek: player.seek,
                 ),
                 const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: _showEqualizer,
-                    icon: const Icon(Icons.equalizer_rounded),
-                    label: const Text('Эквалайзер'),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(48, 48),
-                      foregroundColor: _colors.onSurface,
-                      side: BorderSide(color: _colors.outlineVariant),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
                 TransportControls(
                   shortcuts: shortcuts,
                   playing: isPlaying,
@@ -1042,12 +1047,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: _colors.onSurface,
-            fontFamily: 'Tektur',
-            fontSize: wide ? 27 : 22,
-            fontVariations: wide ? null : const [FontVariation('wdth', 94)],
+
+            fontSize: wide ? 32 : 26,
+
             height: 1.16,
             fontWeight: FontWeight.w600,
-            letterSpacing: wide ? -.2 : -.3,
+            letterSpacing: -.7,
           ),
         ),
       ),
@@ -1081,7 +1086,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               'Очередь',
               style: TextStyle(
                 color: _colors.onSurface,
-                fontFamily: 'Tektur',
+
                 fontSize: 19,
                 fontWeight: FontWeight.w600,
                 letterSpacing: -.15,
@@ -1319,7 +1324,7 @@ class _EmptyQueue extends StatelessWidget {
               'Очередь пуста',
               style: TextStyle(
                 color: colors.onSurface,
-                fontFamily: 'Tektur',
+
                 fontSize: 18,
                 fontWeight: FontWeight.w600,
               ),

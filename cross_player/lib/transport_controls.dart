@@ -134,7 +134,7 @@ class TransportControls extends StatelessWidget {
           tooltip: shortcuts ? 'Предыдущий трек (Ctrl+←)' : 'Предыдущий трек',
           onPressed: onPrevious,
           style: keyStyle,
-          icon: const Icon(Icons.skip_previous_rounded, size: 28),
+          icon: const Icon(Icons.skip_previous_rounded, size: 34),
         ),
         const SizedBox(width: 8),
         _PlayKey(
@@ -147,7 +147,7 @@ class TransportControls extends StatelessWidget {
           tooltip: shortcuts ? 'Следующий трек (Ctrl+→)' : 'Следующий трек',
           onPressed: onNext,
           style: keyStyle,
-          icon: const Icon(Icons.skip_next_rounded, size: 28),
+          icon: const Icon(Icons.skip_next_rounded, size: 34),
         ),
       ],
     );
@@ -191,19 +191,7 @@ class TransportControls extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [playback, const SizedBox(width: 24), secondary],
               );
-        return DecoratedBox(
-          decoration: ShapeDecoration(
-            color: colors.surfaceContainerLow,
-            shape: BeveledRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: colors.outlineVariant),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-            child: Center(child: content),
-          ),
-        );
+        return Center(child: content);
       },
     );
   }
@@ -310,7 +298,7 @@ class _PlayKeyState extends State<_PlayKey>
               child: AnimatedIcon(
                 icon: AnimatedIcons.play_pause,
                 progress: _glyph,
-                size: 32,
+                size: 38,
               ),
             ),
           ),

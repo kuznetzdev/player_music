@@ -323,7 +323,7 @@ class SignalArtworkPainter extends CustomPainter {
       size.width * .93,
       math.max(0.0, size.height - size.height * .05 - 54),
     );
-    _drawInstrumentFrame(canvas, usable);
+
     switch (shape) {
       case SignalShape.spectrum:
         _drawSpectrum(canvas, usable);
@@ -334,81 +334,46 @@ class SignalArtworkPainter extends CustomPainter {
     }
   }
 
-  void _drawInstrumentFrame(Canvas canvas, Rect area) {
-    final paint = Paint()
-      ..color = palette.foreground.withValues(alpha: .15)
-      ..strokeWidth = 1;
-    canvas.drawRect(area, paint..style = PaintingStyle.stroke);
-    paint
-      ..style = PaintingStyle.fill
-      ..color = palette.foreground.withValues(alpha: .22);
-    for (var i = 1; i < 4; i++) {
-      final x = area.left + area.width * i / 4;
-      canvas.drawRect(Rect.fromLTWH(x - .5, area.bottom - 3, 1, 3), paint);
-    }
-  }
-
   Color _bandColor(int index, double value) {
     final base = Color.lerp(palette.secondary, palette.primary, index / 23)!;
     return Color.lerp(base, palette.accent, (value * .32).clamp(0.0, .32))!;
   }
 
   void _drawSpectrum(Canvas canvas, Rect area) {
-    const count = 24;
-    const segments = 12;
-    final gap = (area.width * .012).clamp(2.0, 7.0);
-    final barWidth = (area.width - gap * (count - 1)) / count;
-    const segmentGap = 2.0;
-    final totalHeight = area.height * .76;
-    final segmentHeight =
-        (totalHeight - (segments - 1) * segmentGap) / segments;
-    final baseline = area.bottom - area.height * .05;
-    for (var i = 0; i < count; i++) {
-      final value = i < bands.length ? bands[i].clamp(0.0, 1.0) : 0.0;
-      final x = area.left + i * (barWidth + gap);
-      for (var segment = 0; segment < segments; segment++) {
-        final fraction = (value * segments - segment).clamp(0.0, 1.0);
-        final y =
-            baseline -
-            (segment + 1) * (segmentHeight + segmentGap) +
-            segmentGap;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(x, y, barWidth, segmentHeight),
-            const Radius.circular(2),
-          ),
-          Paint()..color = palette.foreground.withValues(alpha: .045),
+    if (area.isEmpty) return;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    // Layer smooth curves around the same frequency samples.
+    for (var layer = 0; layer < 16; layer++) {
+      final t = layer / 15;
+      final color = Color.lerp(palette.secondary, palette.primary, t)!;
+      paint
+        ..color = color.withValues(alpha: .28 + .65 * t)
+        ..strokeWidth = layer == 15 ? 2.4 : 1.2;
+      final path = Path();
+      var previous = area.centerLeft;
+      path.moveTo(previous.dx, previous.dy);
+      for (var i = 0; i < 24; i++) {
+        final x = (i + 1) / 25;
+        final level = i < bands.length ? bands[i].clamp(0.0, 1.0) : 0.0;
+        final envelope = math.sin(math.pi * x);
+        final wave = math.sin(x * 9 - t * 3) * (.18 + .22 * level);
+        final point = Offset(
+          area.left + x * area.width,
+          area.center.dy + area.height * envelope * (wave + (t - .5) * .18),
         );
-        if (fraction == 0) continue;
-        final color = _bandColor(i, value);
-        final height = segmentHeight * fraction;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(x, y + segmentHeight - height, barWidth, height),
-            const Radius.circular(2),
-          ),
-          Paint()
-            ..shader = LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Color.lerp(
-                  color,
-                  palette.foreground,
-                  .08,
-                )!.withValues(alpha: .97),
-                color.withValues(alpha: .78),
-              ],
-            ).createShader(Rect.fromLTWH(x, y, barWidth, segmentHeight)),
-        );
+        final middle = (previous + point) / 2;
+        path.quadraticBezierTo(previous.dx, previous.dy, middle.dx, middle.dy);
+        previous = point;
       }
-      final peak = i < peaks.length ? peaks[i].clamp(0.0, 1.0) : value;
-      if (peak > .025) {
-        canvas.drawRect(
-          Rect.fromLTWH(x, baseline - peak * totalHeight - .6, barWidth, 1.4),
-          Paint()..color = palette.accent.withValues(alpha: .82),
-        );
-      }
+      path.quadraticBezierTo(
+        previous.dx,
+        previous.dy,
+        area.right,
+        area.center.dy,
+      );
+      canvas.drawPath(path, paint);
     }
   }
 
