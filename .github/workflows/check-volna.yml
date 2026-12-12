@@ -28,8 +28,12 @@ jobs:
           gh run download 49012845423 -n cross-player-android-v1.9.0
       - name: Check playback with a generated tone
         run: |
-          emulator -avd phone -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > emulator.log 2>&1 &
-          timeout 180 adb wait-for-device
+          sudo apt-get install -y libpulse0 libxkbcommon-x11-0 libxcb-cursor0
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-snapshot -no-audio -gpu swiftshader -no-boot-anim &
+          sleep 5
+          kill -0 $!
+          timeout 90 adb wait-for-device
           timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
           adb shell input keyevent 82
           adb shell getprop ro.product.cpu.abilist
