@@ -1074,11 +1074,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       padding: const EdgeInsets.all(16),
       child: Row(
         children: [
-          Icon(
-            Icons.queue_music_rounded,
-            size: 22,
-            color: _colors.primary,
-          ),
+          Icon(Icons.queue_music_rounded, size: 22, color: _colors.primary),
           const SizedBox(width: 9),
           Expanded(
             child: Text(
