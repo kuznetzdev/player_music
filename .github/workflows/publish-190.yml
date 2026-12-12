@@ -1,0 +1,24 @@
+name: Publish Volna 1.9.0
+on:
+  push:
+    branches: [publish-volna-190]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: kuznetzdev/player_music
+    steps:
+      - name: Verify and publish signed packages from release build
+        run: |
+          gh run download 49012845423 -n cross-player-android-v1.9.0
+          mv app-arm64-v8a-release.apk Volna-1.9.0-Android-arm64.apk
+          gh api repos/kuznetzdev/player_music/actions/artifacts/16633855084/zip > Volna-1.9.0-Windows-x64.zip
+          sha256sum -c <<'SUMS'
+          410ff75129b88d6a1a29ec4f6a9b35d14218a64d9a587833b7be6ed8e57d8d56  Volna-1.9.0-Android-arm64.apk
+          cb090f480ee2fd412184c4821f31022f003481ee91d71b5a9c9ebad1dc123bef  Volna-1.9.0-Windows-x64.zip
+          SUMS
+          gh release create v1.9.0 --verify-tag --title 'Волна 1.9.0' --notes 'Новый вид плеера, плавная волна в режиме «Спектр» и эквалайзер рядом с треком. Добавили отдельный значок уведомления и сохранили ресурсы системных кнопок Android.' Volna-1.9.0-Android-arm64.apk Volna-1.9.0-Windows-x64.zip
