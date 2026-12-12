@@ -1,0 +1,83 @@
+name: Check Volna Android media
+on:
+  push:
+    branches: [check-volna-190]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Prepare Android 14
+        run: |
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          sudo setfacl -m u:"$USER":rw /dev/kvm
+          sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64"
+          echo no | avdmanager create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_5
+      - name: Wait for release build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: kuznetzdev/player_music
+        run: |
+          gh run watch 49012845423 --interval 45 --exit-status
+          gh run download 49012845423 -n cross-player-android-v1.9.0
+      - name: Check playback with a generated tone
+        run: |
+          emulator -avd phone -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > emulator.log 2>&1 &
+          timeout 180 adb wait-for-device
+          timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          adb shell input keyevent 82
+          adb shell getprop ro.product.cpu.abilist
+          adb install app-arm64-v8a-release.apk
+          python3 - <<'PY'
+          import wave,math,struct
+          with wave.open('Ocean.wav','wb') as f:
+              f.setparams((1,2,22050,0,'NONE','NONE'))
+              f.writeframes(b''.join(struct.pack('<h',int(2000*math.sin(i*440*math.tau/22050))) for i in range(22050))*120)
+          PY
+          adb push Ocean.wav /sdcard/Download/Ocean.wav
+          adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/Ocean.wav
+          adb shell monkey -p dev.kuznetz.volna.preview 1
+          sleep 6
+          python3 - <<'PY'
+          import re,subprocess,time,xml.etree.ElementTree as ET
+          def adb(*args):
+              return subprocess.check_output(['adb','shell',*args])
+          def tap(label):
+              for attempt in range(4):
+                  time.sleep(2)
+                  adb('uiautomator','dump','/sdcard/ui.xml')
+                  nodes=list(ET.fromstring(adb('cat','/sdcard/ui.xml')).iter('node'))
+                  for n in nodes:
+                      if label in (n.get('text')+' '+n.get('content-desc')):
+                          a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
+                          adb('input','tap',str((a+c)//2),str((b+d)//2))
+                          return
+              print([(n.get('text'),n.get('content-desc')) for n in nodes][:45])
+              raise RuntimeError(label)
+          tap('Добавить')
+          tap('Добавить файлы')
+          tap('Ocean')
+          PY
+          sleep 5
+          adb exec-out screencap -p > player.png
+          adb shell input keyevent HOME
+          sleep 3
+          adb shell cmd statusbar expand-notifications
+          sleep 2
+          adb exec-out screencap -p > shade.png
+          adb shell dumpsys media_session | grep -E 'volna|active=|state=PlaybackState|Ocean'
+          adb shell dumpsys notification --noredact | grep 'NotificationRecord.*dev.kuznetz.volna.preview'
+          adb shell dumpsys media_session | grep -q 'Ocean'
+      - if: always()
+        run: |
+          adb logcat -d | grep -Ei 'flutter|audioservice|volna' | tail -30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: emulator
+          path: '*.png'
+          retention-days: 1
