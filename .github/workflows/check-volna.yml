@@ -71,6 +71,7 @@ jobs:
                   for n in nodes:
                       if label in (n.get('text')+' '+n.get('content-desc')):
                           a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
+                          if label=='Ocean' and d-b>150: b=d-75
                           adb('input','tap',str((a+c)//2),str((b+d)//2))
                           return
               print([(n.get('text'),n.get('content-desc')) for n in nodes][:45])
@@ -82,6 +83,8 @@ jobs:
           except RuntimeError:
               tap('Show roots')
               tap('Downloads')
+              time.sleep(2)
+              adb('input','tap','635','372')
               tap('Ocean')
           PY
           sleep 5
