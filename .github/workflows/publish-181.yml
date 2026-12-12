@@ -1,0 +1,24 @@
+name: Publish Volna 1.8.1
+on:
+  push:
+    branches: [publish-volna-181]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: kuznetzdev/player_music
+    steps:
+      - name: Verify and publish signed packages from release build
+        run: |
+          gh run download 49005090230 -n cross-player-android-v1.8.1
+          mv app-arm64-v8a-release.apk Volna-1.8.1-Android-arm64.apk
+          gh api repos/kuznetzdev/player_music/actions/artifacts/16630485212/zip > Volna-1.8.1-Windows-x64.zip
+          sha256sum -c <<'SUMS'
+          1831f0f2d19088e95d3af4f1de1d701db728a0e4c684720c14fb7479d678b25f  Volna-1.8.1-Android-arm64.apk
+          b4125d41e3edc6eaba6811c81ffc404a4a6d64c4c587e8c1ea48efe132199039  Volna-1.8.1-Windows-x64.zip
+          SUMS
+          gh release create v1.8.1 --verify-tag --title 'Волна 1.8.1' --notes 'Обновили кнопку воспроизведения, визуализацию и поле поиска. Выделили текущий трек и ускорили поиск при уточнении запроса.' Volna-1.8.1-Android-arm64.apk Volna-1.8.1-Windows-x64.zip
