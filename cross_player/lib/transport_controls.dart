@@ -303,9 +303,7 @@ class _PlayKeyState extends State<_PlayKey>
               style: FilledButton.styleFrom(
                 disabledBackgroundColor: colors.surfaceContainerHigh,
                 disabledForegroundColor: colors.onSurfaceVariant,
-                shape: BeveledRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
+                shape: const StadiumBorder(),
                 padding: EdgeInsets.zero,
                 animationDuration: Duration.zero,
               ).copyWith(side: _focusOutline(colors.onPrimary)),

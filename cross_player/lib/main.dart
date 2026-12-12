@@ -683,7 +683,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 decoration: BoxDecoration(
                   color: _colors.primaryContainer,
                   border: Border.all(color: _colors.outlineVariant),
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(16),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -704,7 +704,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _paletteMenu(bool wide) {
     final palette = widget.palette;
-    final radius = BorderRadius.circular(11);
+    final radius = BorderRadius.circular(16);
     return PopupMenuButton<PlayerPalette>(
       tooltip: 'Тема: ${palette.label}',
       initialValue: palette,
@@ -801,7 +801,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ClipRRect(
-            borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(16),
             child: SizedBox(
               height: artworkHeight,
               child: Stack(
@@ -1076,8 +1076,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         children: [
           Icon(
             Icons.queue_music_rounded,
-            size: 20,
-            color: _colors.onSurfaceVariant,
+            size: 22,
+            color: _colors.primary,
           ),
           const SizedBox(width: 9),
           Expanded(
@@ -1173,7 +1173,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   onPressed: _clearQueueSearch,
                 ),
           isDense: true,
-          border: const OutlineInputBorder(),
+          filled: true,
+          fillColor: _colors.surfaceContainerHigh,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: BorderSide(color: _colors.primary, width: 2),
+          ),
         ),
       ),
     ),
@@ -1192,7 +1201,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final pending = index == player.requestedTrackIndex;
     final showPlaying = selected && player.isPlaying;
     final tileShape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(12),
     );
     return Semantics(
       selected: selected || pending,
@@ -1245,6 +1254,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
             excludeFromSemantics: true,
             child: Text(
               track.name,
+              style: selected || pending
+                  ? const TextStyle(fontWeight: FontWeight.w600)
+                  : null,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1264,12 +1276,16 @@ String normalizeQueueSearch(String value) => value
     .replaceAll(_queueSearchSeparators, ' ')
     .trim();
 
+final _searchNames = Expando<String>();
+
+String _searchName(Track track) =>
+    _searchNames[track] ??= normalizeQueueSearch(track.name);
+
 List<int> queueSearchIndices(List<Track> tracks, String normalizedQuery) {
   final words = normalizedQuery.split(' ');
   return [
     for (final (index, track) in tracks.indexed)
-      if (normalizedQuery.isEmpty ||
-          words.every(normalizeQueueSearch(track.name).contains))
+      if (normalizedQuery.isEmpty || words.every(_searchName(track).contains))
         index,
   ];
 }
