@@ -1,11 +1,13 @@
 import 'dart:math' as math;
+import 'dart:typed_data' as typed;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 enum SignalShape { spectrum, spectrogram, ring }
 
-const _historySize = 18;
+const _historySize = 101;
 
 class SignalArtwork extends StatefulWidget {
   const SignalArtwork({
@@ -184,9 +186,9 @@ class _SignalArtworkState extends State<SignalArtwork>
       final target = targets[i] * intensity;
       final coefficient = target > _bands[i]
           ? 1 - math.exp(-dt * 24)
-          : 1 - math.exp(-dt * 3.2);
+          : 1 - math.exp(-dt * 6);
       _bands[i] += (target - _bands[i]) * coefficient;
-      _peaks[i] = math.max(_bands[i], _peaks[i] * math.exp(-dt * 1.35));
+      _peaks[i] = math.max(_bands[i], _peaks[i] * math.exp(-dt * 2.3));
       if (_bands[i] > .003 || target > .003) moving = true;
       if (_peaks[i] > .003) moving = true;
     }
@@ -311,7 +313,7 @@ class SignalArtworkPainter extends CustomPainter {
         ).createShader(rect),
     );
     final low = bands.take(6).fold<double>(0, math.max) * .3;
-    if (low > .001) {
+    if (shape != SignalShape.spectrogram && low > .001) {
       canvas.drawRect(
         rect,
         Paint()
@@ -336,7 +338,7 @@ class SignalArtworkPainter extends CustomPainter {
       case SignalShape.spectrum:
         _drawSpectrum(canvas, usable);
       case SignalShape.spectrogram:
-        _drawWaterfall(canvas, usable);
+        _drawWaterfall(canvas, rect);
       case SignalShape.ring:
         _drawOrbit(canvas, usable);
     }
@@ -348,119 +350,132 @@ class SignalArtworkPainter extends CustomPainter {
   }
 
   void _drawSpectrum(Canvas canvas, Rect area) {
-    if (area.isEmpty) return;
-    // The signed width turns the surface over itself at each fold. Frequency
-    // bands displace the center line without changing the silhouette at rest.
-    const segments = 48;
-    const strips = 14;
-    final points = List<List<Offset>>.generate(strips + 1, (_) => []);
-    for (var i = 0; i <= segments; i++) {
-      final t = i / segments;
-      final band = math.min((t * 23).round(), bands.length - 1);
-      final level = band < 0 ? 0.0 : bands[band].clamp(0.0, 1.0);
-      final envelope = math.sin(math.pi * t);
-      final x = area.left + area.width * t;
-      final center =
-          area.center.dy +
-          area.height *
-              (.20 * math.sin(t * math.pi * 2 - .55) -
-                  .10 * (t - .5) -
-                  level * .055 * envelope);
-      final width =
-          area.height *
-          (.16 + .035 * envelope + kick * .012) *
-          math.cos(t * math.pi * 2.15 - .45);
-      for (var j = 0; j <= strips; j++) {
-        final across = j / strips * 2 - 1;
-        points[j].add(Offset(x, center + width * across));
-      }
-    }
-
-    for (var j = 0; j < strips; j++) {
-      final path = Path()..moveTo(points[j][0].dx, points[j][0].dy);
-      for (var i = 1; i <= segments; i++) {
-        path.lineTo(points[j][i].dx, points[j][i].dy);
-      }
-      for (var i = segments; i >= 0; i--) {
-        path.lineTo(points[j + 1][i].dx, points[j + 1][i].dy);
-      }
-      path.close();
-      final edge = (j / (strips - 1) - .5).abs() * 2;
-      final shade = .28 + .72 * math.pow(1 - edge, .55).toDouble();
-      Color shaded(Color color) =>
-          Color.lerp(const Color(0xff171a30), color, shade)!;
-      canvas.drawPath(
-        path,
-        Paint()
-          ..shader = LinearGradient(
-            colors: [
-              shaded(const Color(0xff98e6d0)),
-              shaded(const Color(0xff4e827f)),
-              shaded(const Color(0xffe0d3ff)),
-              shaded(const Color(0xff8c6b9d)),
-              shaded(const Color(0xffffc6cb)),
-              shaded(const Color(0xffaa8ab8)),
-              shaded(const Color(0xffa0e6d5)),
-            ],
-            stops: const [0, .16, .32, .49, .65, .81, 1],
-          ).createShader(area),
+    if (area.isEmpty || bands.isEmpty) return;
+    final pitch = area.width / bands.length;
+    final radius = math.min(pitch * .31, area.height * .025);
+    final floor = area.top + area.height * .79;
+    final range = area.height * .68;
+    final gradient = const LinearGradient(
+      colors: [
+        Color(0xff65ffda),
+        Color(0xff60cfff),
+        Color(0xffa99aff),
+        Color(0xffffa7ce),
+      ],
+    ).createShader(area);
+    final bars = Paint()..shader = gradient;
+    final cap = Paint()..color = const Color(0xffecfaff);
+    final reflection = Paint()
+      ..shader = gradient
+      ..color = const Color(0x38ffffff);
+    for (var i = 0; i < bands.length; i++) {
+      final x = area.left + pitch * (i + .5);
+      final level = math.sqrt(bands[i].clamp(0.0, 1.0));
+      final height = range * level;
+      final top = floor - height;
+      final corners = Radius.circular(radius);
+      canvas.drawRRect(
+        RRect.fromLTRBR(
+          x - radius,
+          top - radius,
+          x + radius,
+          floor + radius,
+          corners,
+        ),
+        bars,
       );
-    }
-
-    // Fine, continuous specular lines give the folds a satin finish.
-    for (final j in [2, 5, 9, 12]) {
-      final path = Path()..moveTo(points[j][0].dx, points[j][0].dy);
-      for (var i = 1; i <= segments; i++) {
-        path.lineTo(points[j][i].dx, points[j][i].dy);
-      }
-      canvas.drawPath(
-        path,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = j == 5 ? 1.1 : .55
-          ..color = const Color(0xfff3fffa)
-              .withValues(alpha: j == 5 ? .32 : .14),
+      if (height < 1) continue;
+      canvas.drawRRect(
+        RRect.fromLTRBR(
+          x - radius,
+          floor + radius + 3,
+          x + radius,
+          floor + radius + 3 + height * .17,
+          corners,
+        ),
+        reflection,
       );
+      final peak = i < peaks.length
+          ? math.sqrt(peaks[i].clamp(0.0, 1.0))
+          : level;
+      if ((peak - level) * range > radius + 3) {
+        final y = floor - range * peak;
+        canvas.drawRRect(
+          RRect.fromLTRBR(
+            x - radius,
+            y - 1,
+            x + radius,
+            y + 1,
+            const Radius.circular(1),
+          ),
+          cap,
+        );
+      }
     }
   }
 
+  // Color encodes level only. The same note keeps its brightness as it ages.
+  static final _heat = typed.Int32List.fromList(
+    List.generate(256, (index) {
+      const stops = [
+        Color(0xff090d19),
+        Color(0xff222557),
+        Color(0xff5744b1),
+        Color(0xffce579e),
+        Color(0xffff9960),
+        Color(0xfffff2b4),
+      ];
+      final t = index * (stops.length - 1) / 255;
+      return Color.lerp(
+        stops[t.floor()],
+        stops[t.ceil()],
+        t - t.floor(),
+      )!.toARGB32();
+    }),
+  );
+
   void _drawWaterfall(Canvas canvas, Rect area) {
-    final rows = history.isEmpty ? <List<double>>[bands] : history;
-    final gap = (area.width * .008).clamp(1.5, 4.0);
-    final cellWidth = (area.width - gap * 23) / 24;
-    final rowPitch = area.height * .72 / _historySize;
-    final rowGap = math.min(2.0, rowPitch * .22);
-    final rowHeight = rowPitch - rowGap;
-    final originY = area.top + area.height * .08;
+    if (area.isEmpty || bands.length < 2) return;
+    final frames = history.isEmpty ? [bands] : history;
+    final count = bands.length;
+    final dx = area.width / (_historySize - 1);
+    final dy = area.height / (count - 1);
+    // A continuous strip interpolates between samples in both dimensions.
+    final length = frames.length * (2 * count + 2);
+    final positions = typed.Float32List(length * 2);
+    final colors = typed.Int32List(length);
+    var vertex = 0;
+    void put(double x, int band, List<double> frame) {
+      positions[2 * vertex] = x;
+      positions[2 * vertex + 1] = area.bottom - band * dy;
+      colors[vertex++] = _heat[(frame[band].clamp(0.0, 1.0) * 255).round()];
+    }
+
+    for (var i = 0; i < frames.length; i++) {
+      final current = frames[i];
+      final previous = i == 0 ? current : frames[i - 1];
+      final x = history.isEmpty
+          ? area.left
+          : area.right - (i + historyOffset) * dx;
+      final right = i == 0 ? area.right : x + dx;
+      // Repeated endpoints separate adjacent strips without diagonal seams.
+      put(right, 0, previous);
+      for (var band = 0; band < count; band++) {
+        put(right, band, previous);
+        put(x, band, current);
+      }
+      put(x, count - 1, current);
+    }
+    final mesh = ui.Vertices.raw(
+      ui.VertexMode.triangleStrip,
+      positions,
+      colors: colors,
+    );
     canvas.save();
     canvas.clipRect(area);
-    for (var row = 0; row < rows.length; row++) {
-      final values = rows[row];
-      final ageAlpha = 1 - row / (rows.length + 1);
-      for (var i = 0; i < 24; i++) {
-        final value = i < values.length ? values[i].clamp(0.0, 1.0) : 0.0;
-        final height = rowHeight * (.16 + value * .84);
-        final x = area.left + i * (cellWidth + gap);
-        final y =
-            originY + (row + historyOffset) * rowPitch + (rowHeight - height);
-        final color = _bandColor(
-          i,
-          value,
-        ).withValues(alpha: (.14 + value * .78) * ageAlpha);
-        canvas.drawRect(
-          Rect.fromLTWH(x, y, cellWidth, height),
-          Paint()..color = color,
-        );
-        if (row == 0 && value > .6) {
-          canvas.drawLine(
-            Offset(x, y),
-            Offset(x + cellWidth, y),
-            Paint()..color = palette.foreground.withValues(alpha: value * .55),
-          );
-        }
-      }
-    }
+    canvas.drawVertices(mesh, BlendMode.dst, Paint());
     canvas.restore();
+    mesh.dispose();
   }
 
   void _drawOrbit(Canvas canvas, Rect area) {

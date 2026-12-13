@@ -598,7 +598,7 @@ void main() {
   );
 
   test(
-    'folder picker imports supported files and reports an empty folder',
+    'folder import selects without playing and preserves active playback',
     () async {
       final audio = FakeAudioOutput();
       final player = PlayerController(audioOutput: audio);
@@ -611,6 +611,15 @@ void main() {
           .writeAsBytes([1]);
       await player.pickFolder();
       expect(player.tracks.single.name, 'one.mp3');
+      expect(player.currentIndex, 0);
+      expect(player.isPlaying, isFalse);
+      expect(audio.initCalls, 0);
+      expect(audio.sources, isEmpty);
+      await player.togglePlayback();
+      expect(player.isPlaying, isTrue);
+      await player.pickFolder();
+      expect(audio.sources, hasLength(1));
+      expect(player.currentTrack?.name, 'one.mp3');
       expect(player.isPlaying, isTrue);
       player.dispose();
     },

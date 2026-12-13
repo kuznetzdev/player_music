@@ -116,7 +116,7 @@ class PlayerController extends ChangeNotifier {
     await _rebuildLibrary();
     await _saveLibrary();
     if (items.isEmpty) error = 'В выбранной папке нет аудиофайлов.';
-    if (currentIndex < 0 && _tracks.isNotEmpty) await _playTrack(0);
+    if (currentIndex < 0 && _tracks.isNotEmpty) currentIndex = 0;
   });
 
   Future<void> restoreLibrary() => _libraryOperation(() async {

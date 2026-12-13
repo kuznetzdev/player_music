@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('renders per-band levels and records prism history', (
+  testWidgets('records four seconds of spectrum with newest samples first', (
     tester,
   ) async {
     final spectrum = ValueNotifier<List<double>>(List<double>.filled(24, 0));
@@ -43,6 +43,17 @@ void main() {
     expect(painter().history, isNotEmpty);
     expect(painter().historyOffset, greaterThan(0));
     expect(painter().historyOffset, lessThan(1));
+    spectrum.value = [for (var i = 0; i < 24; i++) i == 9 ? 1.0 : 0.0];
+    for (var i = 0; i < 110; i++) {
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+    expect(painter().history, hasLength(101));
+    expect(painter().history.last[9], greaterThan(0));
+    spectrum.value = List<double>.filled(24, 0);
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(painter().history.first[9], 0);
+    expect(painter().history.last[9], greaterThan(0));
+    expect(painter().peaks[9], greaterThan(painter().bands[9]));
     expect(tester.takeException(), isNull);
   });
 
