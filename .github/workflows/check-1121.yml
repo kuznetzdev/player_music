@@ -33,7 +33,7 @@ jobs:
         run: |
           sudo apt-get install -y libpulse0 libxkbcommon-x11-0 libxcb-cursor0
           adb start-server
-          "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-snapshot -no-audio -gpu swiftshader -no-boot-anim &
+          "$ANDROID_HOME/emulator/emulator" -avd phone -memory 3072 -no-window -no-snapshot -no-audio -gpu swiftshader -no-boot-anim &
           sleep 5
           kill -0 $!
           timeout 90 adb wait-for-device
@@ -52,7 +52,7 @@ jobs:
           adb shell mkdir -p /sdcard/Music/VolnaTest
           adb push Ocean.wav /sdcard/Music/VolnaTest/Ocean.wav
           adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/VolnaTest/Ocean.wav
-          adb shell am force-stop com.google.android.apps.nexuslauncher
+          adb shell settings put global window_animation_scale 0
           adb shell monkey -p dev.kuznetz.volna.preview 1
           sleep 14
           python3 - <<'PY'
@@ -82,8 +82,13 @@ jobs:
               raise RuntimeError(label)
           def shot(name):
               time.sleep(3)
-              with open(name+'.png','wb') as f:
-                  subprocess.run(['adb','exec-out','screencap','-p'],stdout=f,check=True)
+              for retry in range(3):
+                  capture=subprocess.run(['adb','exec-out','screencap','-p'],stdout=subprocess.PIPE,timeout=25)
+                  if capture.stdout.startswith(bytes.fromhex('89504e47')):
+                      with open(name+'.png','wb') as f: f.write(capture.stdout)
+                      return
+                  time.sleep(4)
+              raise RuntimeError('No screenshot for '+name)
           shot('home')
           tap('Мои папки')
           tap('Добавить папку')
