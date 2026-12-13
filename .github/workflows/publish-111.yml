@@ -1,0 +1,37 @@
+name: Publish Volna 1.11.0
+on:
+  push:
+    branches: [publish-volna-111]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: kuznetzdev/player_music
+    steps:
+      - name: Verify and publish signed packages from release build
+        run: |
+          gh run download 49048599703 -n cross-player-android-v1.11.0
+          mv app-arm64-v8a-release.apk Volna-1.11.0-Android-arm64.apk
+          gh api repos/kuznetzdev/player_music/actions/artifacts/16647549698/zip > Volna-1.11.0-Windows-x64.zip
+          gh run download 49048628917 -n signal
+          sha256sum -c <<'SUMS'
+          a5e5f4e80a301253917561075036bded5773767fe98d1cab5d31ee5ad945aca5  Volna-1.11.0-Android-arm64.apk
+          5e6640dc805b800060366cadea4e9adf6ec358aff96fac619fff4c59f5422dfa  Volna-1.11.0-Windows-x64.zip
+          b58f8affd0c80e4a51fc0a6c80fd9be7b6ce356125b0a5350c83812eb3f4099c  spectrogram-108.png
+          10e5bc947be40425da94f19b89ff95392a2033dd112a43553b06eb24d0db557a  spectrum-108.png
+          SUMS
+          cat > notes.md <<'NOTES'
+          Подключение папки больше не запускает музыку. Нажмите на трек или кнопку воспроизведения.
+
+          В «Спектре» 24 частотные полосы и отметки пиков. Спектрограмма показывает четыре секунды звука, низкие частоты внизу, новые данные справа.
+
+          Кадры обоих режимов на одном тестовом сигнале
+
+          ![Спектр](https://github.com/kuznetzdev/player_music/releases/download/v1.11.0/spectrum-108.png)
+          ![Спектрограмма](https://github.com/kuznetzdev/player_music/releases/download/v1.11.0/spectrogram-108.png)
+          NOTES
+          gh release create v1.11.0 --verify-tag --title 'Волна 1.11.0' --notes-file notes.md Volna-1.11.0-Android-arm64.apk Volna-1.11.0-Windows-x64.zip spectrum-108.png spectrogram-108.png
