@@ -1,0 +1,27 @@
+name: Publish Volna 1.13.5
+on:
+  push:
+    branches: [publish-volna-1135]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: kuznetzdev/player_music
+    steps:
+      - name: Verify and publish signed packages from release build
+        run: |
+          gh run download 49174428504 -n cross-player-android-v1.13.5
+          mv app-arm64-v8a-release.apk Volna-1.13.5-Android-arm64.apk
+          gh api repos/kuznetzdev/player_music/actions/artifacts/16701588294/zip > Volna-1.13.5-Windows-x64.zip
+          sha256sum -c <<'SUMS'
+          f82f72ac41c261ffdae5ea41209b29aaa18ff4679a38c14aa41840f01ba9cb00  Volna-1.13.5-Android-arm64.apk
+          54ba4bdd0c04de2fb4ed7908810ca65931a35b28f83e7dac221ed096c845afb9  Volna-1.13.5-Windows-x64.zip
+          SUMS
+          gh release create v1.13.5 --verify-tag --title 'Волна 1.13.5' --notes 'Папки и подпапки обновляются при возврате в плеер и по событиям системы, без фонового опроса. На Android доступны виджеты для рабочего стола «Кнопки» и «Трек». Значок в плеере пульсирует при воспроизведении и рядом с короткими названиями.' Volna-1.13.5-Android-arm64.apk Volna-1.13.5-Windows-x64.zip
+          gh api repos/kuznetzdev/player_music/releases/latest > release.json
+          jq '{tag_name,assets:[.assets[]|{browser_download_url,digest}]}' release.json
+          jq -e '.tag_name=="v1.13.5" and ([.assets[].digest]|sort)==(["sha256:f82f72ac41c261ffdae5ea41209b29aaa18ff4679a38c14aa41840f01ba9cb00","sha256:54ba4bdd0c04de2fb4ed7908810ca65931a35b28f83e7dac221ed096c845afb9"]|sort)' release.json
