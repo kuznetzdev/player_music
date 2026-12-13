@@ -8,9 +8,9 @@ import 'package:path_provider/path_provider.dart';
 import 'player_controller.dart';
 
 class MusicCollections extends ChangeNotifier {
-  MusicCollections({Directory? directory}) : _directory = directory;
+  MusicCollections({this.directory});
 
-  final Directory? _directory;
+  final Directory? directory;
   final List<String> _favorites = [];
   final Map<String, List<String>> _playlists = {};
   Future<void> _writes = Future.value();
@@ -22,7 +22,7 @@ class MusicCollections extends ChangeNotifier {
   bool isFavorite(String path) => _favorites.contains(path);
 
   Future<File> _file() async => File(
-    '${(_directory ?? await getApplicationSupportDirectory()).path}${Platform.pathSeparator}collections.json',
+    '${(directory ?? await getApplicationSupportDirectory()).path}${Platform.pathSeparator}collections.json',
   );
 
   Future<void> load() async {
@@ -603,14 +603,14 @@ class _TrackList extends StatelessWidget {
     if (paths.isEmpty) {
       return Column(
         children: [
-          if (header != null) header!,
+          ?header,
           Expanded(child: Center(child: Text(empty))),
         ],
       );
     }
     return Column(
       children: [
-        if (header != null) header!,
+        ?header,
         Expanded(
           child: editable
               ? ReorderableListView.builder(

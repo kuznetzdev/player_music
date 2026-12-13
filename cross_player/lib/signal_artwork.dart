@@ -249,6 +249,9 @@ class _SignalArtworkState extends State<SignalArtwork>
           builder: (context, _) => CustomPaint(
             painter: SignalArtworkPainter(
               shape: widget.shape,
+              idle:
+                  (!widget.playing || widget.intensity <= 0) &&
+                  !_bands.any((value) => value > 0),
               bands: List<double>.unmodifiable(_bands),
               peaks: List<double>.unmodifiable(_peaks),
               history: List<List<double>>.unmodifiable(_history),
@@ -284,6 +287,7 @@ class SignalArtworkPalette {
 class SignalArtworkPainter extends CustomPainter {
   const SignalArtworkPainter({
     required this.shape,
+    this.idle = false,
     required this.bands,
     required this.peaks,
     required this.history,
@@ -293,6 +297,7 @@ class SignalArtworkPainter extends CustomPainter {
   });
 
   final SignalShape shape;
+  final bool idle;
   final List<double> bands;
   final List<double> peaks;
   final List<List<double>> history;
@@ -316,6 +321,44 @@ class SignalArtworkPainter extends CustomPainter {
           ],
         ).createShader(rect),
     );
+    if (idle && !rect.isEmpty) {
+      final w = size.width;
+      final h = size.height;
+      final ink = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.25
+        ..shader = LinearGradient(
+          colors: [
+            palette.primary.withValues(alpha: 0),
+            palette.primary,
+            palette.secondary,
+            palette.accent.withValues(alpha: 0),
+          ],
+        ).createShader(rect);
+      for (var i = 0; i < 16; i++) {
+        final t = i / 15;
+        final wave = Path()
+          ..moveTo(0, h * .54)
+          ..cubicTo(
+            w * .23,
+            h * (.53 - .4 * t),
+            w * .32,
+            h * (1.33 - .58 * t),
+            w * .51,
+            h * .48,
+          )
+          ..cubicTo(
+            w * .70,
+            h * (-.32 + .67 * t),
+            w * .78,
+            h * (.52 + .32 * t),
+            w,
+            h * .48,
+          );
+        canvas.drawPath(wave, ink);
+      }
+      return;
+    }
     final low = bands.take(6).fold<double>(0, math.max) * .3;
     if (shape != SignalShape.spectrogram && low > .001) {
       canvas.drawRect(
@@ -547,6 +590,7 @@ class SignalArtworkPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant SignalArtworkPainter oldDelegate) =>
+      idle != oldDelegate.idle ||
       shape != oldDelegate.shape ||
       !listEquals(bands, oldDelegate.bands) ||
       !listEquals(peaks, oldDelegate.peaks) ||

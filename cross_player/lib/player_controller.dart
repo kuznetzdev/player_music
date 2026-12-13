@@ -223,6 +223,7 @@ class PlayerController extends ChangeNotifier {
         if (_folders.containsKey(entry.key)) _folders[entry.key] = entry.value;
       }
       await _rebuildLibrary();
+      if (currentIndex < 0 && _tracks.isNotEmpty) currentIndex = 0;
       await _saveLibrary();
       if (failed) {
         error = 'Некоторые папки недоступны. Проверьте доступ и обновите библиотеку.';
@@ -377,6 +378,7 @@ class PlayerController extends ChangeNotifier {
         : next.indexWhere((track) => _pathKey(track.path) == _pathKey(oldPath));
     if (oldPath != null && nextIndex < 0) {
       ++_selectionRevision;
+      _restoredPosition = null;
       _requestedTrackIndex = null;
       if (_initialized) await _audio.stop();
       ++_playbackRevision;

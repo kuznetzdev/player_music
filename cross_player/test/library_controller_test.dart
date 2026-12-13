@@ -27,6 +27,44 @@ class MemoryLibraryStorage extends LibraryStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('removing the restored file clears its resume point', () async {
+    final storage = MemoryLibraryStorage(
+      const LibraryData(
+        files: [(name: 'a', path: '/a'), (name: 'b', path: '/b')],
+      ),
+      const SessionData(currentPath: '/a', positionMs: 1000, durationMs: 3000),
+    );
+    final audio = FakeAudioOutput();
+    final player = PlayerController(
+      audioOutput: audio,
+      libraryStorage: storage,
+    );
+    addTearDown(player.dispose);
+    await player.restoreLibrary();
+    await player.removeTrack(0);
+    expect(player.currentTrack?.path, '/b');
+    await player.resume();
+    expect(audio.currentPosition, Duration.zero);
+  });
+
+  test(
+    'folder without a cache selects a paused track after scanning',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('volna-legacy-');
+      addTearDown(() => dir.delete(recursive: true));
+      await File('${dir.path}/song.mp3').writeAsString('music');
+      final player = PlayerController(
+        audioOutput: FakeAudioOutput(),
+        libraryStorage: MemoryLibraryStorage(LibraryData(folders: [dir.path])),
+      );
+      addTearDown(player.dispose);
+      await player.restoreLibrary();
+      await player.rescanLibrary();
+      expect(player.currentTrack?.name, 'song.mp3');
+      expect(player.isPlaying, isFalse);
+    },
+  );
+
   test(
     'restore, rescan and remove sources preserve files and playback indices',
     () async {
