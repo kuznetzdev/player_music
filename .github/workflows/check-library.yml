@@ -70,10 +70,11 @@ jobs:
                       adb('input','tap',str((a+c)//2),str((b+d)//2))
                       continue
                   for n in nodes:
-                      if label=='Allow' and n.get('text').lower()!='allow': continue
+                      if label in ('Allow','Убрать') and label.lower() not in (n.get('text').lower(),n.get('content-desc').lower()): continue
                       if label=='VolnaTest' and 'Отключить' in n.get('content-desc'): continue
                       if label.lower() in (n.get('text')+' '+n.get('content-desc')).lower():
                           a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
+                          if d-b < 20: continue
                           print(label,n.get('bounds'))
                           adb('input','tap',str((a+c)//2),str((b+d)//2))
                           return
@@ -99,9 +100,10 @@ jobs:
           tap('Мои папки')
           tap('VolnaTest')
           shot('expanded')
-          tap('Ocean')
-          time.sleep(2)
-          adb('input','swipe','360','300','360','1320','450')
+          tap('VolnaTest')
+          shot('collapsed')
+          tap('VolnaTest')
+          tap('Ocean.wav')
           shot('playing')
           time.sleep(6)
           assert b'Ocean' in adb('dumpsys','media_session')
