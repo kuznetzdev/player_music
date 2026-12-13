@@ -79,8 +79,16 @@ Future<List<MusicItem>?> pickMusicFiles() async {
   if (files.isEmpty) return null;
   return [
     for (final file in files)
-      if (file.path case final String path) (name: file.name, path: path),
+      if (_filePath(file) case final String path) (name: file.name, path: path),
   ];
+}
+
+String? _filePath(PlatformFile file) {
+  if (file.path case final path?) return path;
+  final uri = file.uri;
+  if (uri.scheme == 'content') return uri.toString();
+  if (uri.scheme == 'file') return uri.toFilePath();
+  return null;
 }
 
 Future<List<File>> scanMusicDirectory(Directory directory) async {

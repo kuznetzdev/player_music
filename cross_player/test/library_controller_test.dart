@@ -46,9 +46,9 @@ void main() {
       expect(player.isPlaying, isFalse);
       expect(player.tracks.length, 2);
       await player.playTrack(1);
-      expect(player.currentTrack?.path, first.path);
+      expect(File(player.currentTrack!.path).uri, first.uri);
       await player.removeTrack(0);
-      expect(player.currentTrack?.path, first.path);
+      expect(File(player.currentTrack!.path).uri, first.uri);
       expect(player.currentIndex, 0);
       expect(player.tracks.length, 2);
       expect(storage.data.files, isEmpty);

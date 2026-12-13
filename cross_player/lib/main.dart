@@ -14,6 +14,7 @@ import 'audio_service_handler.dart';
 import 'palette_preferences.dart';
 import 'player_controller.dart';
 import 'library_panel.dart';
+import 'library_storage.dart';
 import 'player_themes.dart';
 import 'equalizer_panel.dart';
 import 'seek_bar.dart';
@@ -142,6 +143,7 @@ Future<void> main() async {
     await session.configure(const AudioSessionConfiguration.music());
     late final SoLoudAudioHandler handler;
     final androidPlayer = PlayerController(
+      libraryStorage: LibraryStorage(),
       requestAudioFocus: () => handler.requestAudioFocus(),
       releaseAudioFocus: () => session.setActive(false),
     );
@@ -165,7 +167,7 @@ Future<void> main() async {
     );
     return;
   }
-  final playerController = PlayerController();
+  final playerController = PlayerController(libraryStorage: LibraryStorage());
   unawaited(playerController.restoreLibrary());
   runApp(
     WaveApp(
@@ -888,7 +890,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    IconButton.filledTonal(
+                    VolumeButton(
+                      volume: player.volume,
+                      onVolumeChanged: player.setVolume,
+                    ),
+                    IconButton(
                       tooltip: 'Эквалайзер',
                       onPressed: _showEqualizer,
                       icon: const Icon(Icons.equalizer_rounded),
@@ -913,8 +919,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   onRepeat: player.cycleRepeatMode,
                   shuffleEnabled: player.shuffleEnabled,
                   onShuffle: player.toggleShuffle,
-                  volume: player.volume,
-                  onVolumeChanged: player.setVolume,
                 ),
               ],
             ),

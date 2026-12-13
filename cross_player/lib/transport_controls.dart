@@ -15,8 +15,6 @@ class TransportControls extends StatelessWidget {
     required this.onRepeat,
     required this.shuffleEnabled,
     required this.onShuffle,
-    required this.volume,
-    required this.onVolumeChanged,
   });
 
   final bool shortcuts;
@@ -28,8 +26,6 @@ class TransportControls extends StatelessWidget {
   final VoidCallback onRepeat;
   final bool shuffleEnabled;
   final VoidCallback onShuffle;
-  final double volume;
-  final ValueChanged<double> onVolumeChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -63,12 +59,96 @@ class TransportControls extends StatelessWidget {
     };
     final playLabel = playing ? 'Пауза' : 'Воспроизвести';
 
+    final playback = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: shortcuts ? 'Предыдущий трек (Ctrl+←)' : 'Предыдущий трек',
+          onPressed: onPrevious,
+          style: keyStyle,
+          icon: const Icon(Icons.skip_previous_rounded, size: 34),
+        ),
+        const SizedBox(width: 8),
+        _PlayKey(
+          label: shortcuts ? '$playLabel (Ctrl+Space)' : playLabel,
+          playing: playing,
+          onPressed: onToggle,
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          tooltip: shortcuts ? 'Следующий трек (Ctrl+→)' : 'Следующий трек',
+          onPressed: onNext,
+          style: keyStyle,
+          icon: const Icon(Icons.skip_next_rounded, size: 34),
+        ),
+      ],
+    );
+    final repeatButton = IconButton(
+      tooltip: repeatLabel,
+      isSelected: repeat != RepeatMode.off,
+      style: repeatStyle,
+      onPressed: onRepeat,
+      icon: Icon(
+        repeat == RepeatMode.one
+            ? Icons.repeat_one_rounded
+            : Icons.repeat_rounded,
+      ),
+    );
+    final shuffleButton = IconButton(
+      tooltip: shuffleEnabled
+          ? 'Перемешивание включено'
+          : 'Перемешивание выключено',
+      isSelected: shuffleEnabled,
+      style: shuffleStyle,
+      onPressed: onShuffle,
+      icon: const Icon(Icons.shuffle_rounded),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 272) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              playback,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [shuffleButton, repeatButton],
+              ),
+            ],
+          );
+        }
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 430),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [shuffleButton, playback, repeatButton],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class VolumeButton extends StatelessWidget {
+  const VolumeButton({
+    super.key,
+    required this.volume,
+    required this.onVolumeChanged,
+  });
+  final double volume;
+  final ValueChanged<double> onVolumeChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final normalizedVolume = volume.clamp(0.0, 1.0).toDouble();
     final volumePercent = (normalizedVolume * 100).round();
     final mediaWidth = MediaQuery.sizeOf(context).width;
     final popupWidth = mediaWidth - 28 < 320 ? mediaWidth - 28 : 320.0;
 
-    final volumeButton = MenuAnchor(
+    return MenuAnchor(
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(colors.surfaceContainerHigh),
         padding: const WidgetStatePropertyAll(EdgeInsets.all(12)),
@@ -114,7 +194,7 @@ class TransportControls extends StatelessWidget {
       ],
       builder: (context, controller, child) => IconButton(
         tooltip: 'Громкость',
-        style: keyStyle,
+
         onPressed: () =>
             controller.isOpen ? controller.close() : controller.open(),
         icon: Icon(
@@ -125,74 +205,6 @@ class TransportControls extends StatelessWidget {
               : Icons.volume_up_rounded,
         ),
       ),
-    );
-
-    final playback = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton(
-          tooltip: shortcuts ? 'Предыдущий трек (Ctrl+←)' : 'Предыдущий трек',
-          onPressed: onPrevious,
-          style: keyStyle,
-          icon: const Icon(Icons.skip_previous_rounded, size: 34),
-        ),
-        const SizedBox(width: 8),
-        _PlayKey(
-          label: shortcuts ? '$playLabel (Ctrl+Space)' : playLabel,
-          playing: playing,
-          onPressed: onToggle,
-        ),
-        const SizedBox(width: 8),
-        IconButton(
-          tooltip: shortcuts ? 'Следующий трек (Ctrl+→)' : 'Следующий трек',
-          onPressed: onNext,
-          style: keyStyle,
-          icon: const Icon(Icons.skip_next_rounded, size: 34),
-        ),
-      ],
-    );
-    final secondary = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton(
-          tooltip: repeatLabel,
-          isSelected: repeat != RepeatMode.off,
-          style: repeatStyle,
-          onPressed: onRepeat,
-          icon: Icon(
-            repeat == RepeatMode.one
-                ? Icons.repeat_one_rounded
-                : Icons.repeat_rounded,
-          ),
-        ),
-        const SizedBox(width: 8),
-        IconButton(
-          tooltip: shuffleEnabled
-              ? 'Перемешивание включено'
-              : 'Перемешивание выключено',
-          isSelected: shuffleEnabled,
-          style: shuffleStyle,
-          onPressed: onShuffle,
-          icon: const Icon(Icons.shuffle_rounded),
-        ),
-        const SizedBox(width: 8),
-        volumeButton,
-      ],
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact = constraints.maxWidth < 520;
-        final content = compact
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [playback, const SizedBox(height: 8), secondary],
-              )
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [playback, const SizedBox(width: 24), secondary],
-              );
-        return Center(child: content);
-      },
     );
   }
 }

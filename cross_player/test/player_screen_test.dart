@@ -8,6 +8,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Library shortcut opens folders on a narrow phone', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 620));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const WaveApp());
+    await tester.tap(find.byTooltip('Мои папки'));
+    await tester.pumpAndSettle();
+    expect(find.text('Добавить папку').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Очередь · 0'));
+    await tester.pumpAndSettle();
+    expect(find.text('Добавить папку'), findsNothing);
+  });
+
   testWidgets('An available update appears after launch and can be dismissed', (
     tester,
   ) async {
@@ -121,7 +135,10 @@ void main() {
     final transport = tester.widget<TransportControls>(
       find.byType(TransportControls),
     );
-    expect(transport.volume, lessThan(1));
+    expect(
+      tester.widget<VolumeButton>(find.byType(VolumeButton)).volume,
+      lessThan(1),
+    );
     expect(transport.shuffleEnabled, isTrue);
     await tester.tapAt(const Offset(8, 8));
     await tester.pumpAndSettle();

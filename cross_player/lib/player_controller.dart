@@ -29,10 +29,10 @@ class PlayerController extends ChangeNotifier {
     this.releaseAudioFocus,
     LibraryStorage? libraryStorage,
   }) : _audio = audioOutput ?? SoLoudAudioOutput(),
-       _libraryStorage = libraryStorage ?? LibraryStorage();
+       _libraryStorage = libraryStorage;
 
   final AudioOutput _audio;
-  final LibraryStorage _libraryStorage;
+  final LibraryStorage? _libraryStorage;
   final Map<String, List<Track>> _folders = {};
   final List<Track> _individual = [];
   bool libraryBusy = false;
@@ -121,7 +121,9 @@ class PlayerController extends ChangeNotifier {
   });
 
   Future<void> restoreLibrary() => _libraryOperation(() async {
-    final data = await _libraryStorage.load();
+    final storage = _libraryStorage;
+    if (storage == null) return;
+    final data = await storage.load();
     _individual
       ..clear()
       ..addAll([
@@ -198,7 +200,7 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> _saveLibrary() async {
     try {
-      await _libraryStorage.save(
+      await _libraryStorage?.save(
         LibraryData(
           folders: _folders.keys.toList(),
           files: [
@@ -253,7 +255,9 @@ class PlayerController extends ChangeNotifier {
       _folderIndices[entry.key] = indices(entry.value);
     }
     _individualIndices = indices(_individual);
-    currentIndex = nextIndex;
+    currentIndex = nextIndex < 0 && oldPath != null && next.isNotEmpty
+        ? 0
+        : nextIndex;
     if (_requestedTrackIndex != null) _requestedTrackIndex = null;
     if (_shuffleEnabled) {
       _shuffleOrder.clear();
@@ -276,7 +280,9 @@ class PlayerController extends ChangeNotifier {
         return '${uri.authority}/${parts.last}';
       }
     }
-    return Platform.isWindows ? path.toLowerCase() : path;
+    return Platform.isWindows && !path.startsWith('content://')
+        ? p.normalize(path).toLowerCase()
+        : path;
   }
 
   Future<void> playTrack(int index) {
