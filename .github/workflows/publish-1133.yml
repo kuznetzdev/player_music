@@ -1,0 +1,27 @@
+name: Publish Volna 1.13.3
+on:
+  push:
+    branches: [publish-volna-1133]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: kuznetzdev/player_music
+    steps:
+      - name: Verify and publish signed packages from release build
+        run: |
+          gh run download 49139518568 -n cross-player-android-v1.13.3
+          mv app-arm64-v8a-release.apk Volna-1.13.3-Android-arm64.apk
+          gh api repos/kuznetzdev/player_music/actions/artifacts/16687450567/zip > Volna-1.13.3-Windows-x64.zip
+          sha256sum -c <<'SUMS'
+          984668fb4a39bc36e536ed8abe2818aa357ba834c2fca11a3cd60fdee932026e  Volna-1.13.3-Android-arm64.apk
+          3c1593db4ef9146d3a15525cd12018a83ce26a7ec5a40345b7ff6675391c8fde  Volna-1.13.3-Windows-x64.zip
+          SUMS
+          gh release create v1.13.3 --verify-tag --title 'Волна 1.13.3' --notes 'На экране плеера длинное название плавно движется вправо, рядом пульсирует значок. На паузе и при отключенных анимациях строка остается неподвижной. В системную панель Android передаются название и исполнитель из тегов. Прокруткой в строке состояния управляет прошивка телефона.' Volna-1.13.3-Android-arm64.apk Volna-1.13.3-Windows-x64.zip
+          gh api repos/kuznetzdev/player_music/releases/latest > release.json
+          jq '{tag_name,assets:[.assets[]|{browser_download_url,digest}]}' release.json
+          jq -e '.tag_name=="v1.13.3" and ([.assets[].digest]|sort)==(["sha256:984668fb4a39bc36e536ed8abe2818aa357ba834c2fca11a3cd60fdee932026e","sha256:3c1593db4ef9146d3a15525cd12018a83ce26a7ec5a40345b7ff6675391c8fde"]|sort)' release.json
