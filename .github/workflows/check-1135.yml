@@ -1,0 +1,234 @@
+name: Check Android widgets and media library
+on:
+  push:
+    branches: [check-volna-1135]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_AVD_HOME: /tmp/volna-avd
+    timeout-minutes: 35
+    steps:
+      - name: Prepare Android 14
+        run: |
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_5
+      - name: Wait for release build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: kuznetzdev/player_music
+        run: |
+          until [ "$(gh run view 49174428504 --json status --jq .status)" = completed ]; do sleep 45; done
+          gh run download 49174428504 -n cross-player-android-v1.13.5
+      - name: Check playback with a generated tone
+        run: |
+          sudo apt-get install -y ffmpeg libpulse0 libxkbcommon-x11-0 libxcb-cursor0
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd phone -cores 4 -no-window -no-snapshot -no-audio -gpu swiftshader -no-boot-anim &
+          sleep 5
+          kill -0 $!
+          timeout 90 adb wait-for-device
+          timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          adb shell wm size 720x1440
+          adb shell wm density 300
+          adb shell input keyevent 82
+          adb shell getprop ro.product.cpu.abilist
+          adb install app-arm64-v8a-release.apk
+          mkdir -p out
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.volnahost">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+            <queries><package android:name="dev.kuznetz.volna.preview"/></queries>
+            <application android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".Host" android:exported="true"/>
+            </application>
+          </manifest>
+          XML
+          cat > Host.java <<'JAVA'
+          package test.volnahost;
+          import android.appwidget.*;
+          import android.widget.LinearLayout;
+          import android.content.ComponentName;
+          public class Host extends android.app.Activity {
+              AppWidgetHost host;
+              protected void onCreate(android.os.Bundle state) {
+                  super.onCreate(state);
+                  host = new AppWidgetHost(this, 42);
+                  AppWidgetManager mgr = AppWidgetManager.getInstance(this);
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setGravity(17);
+                  box.setBackgroundColor(0xffece9e3);
+                  setContentView(box);
+                  float scale = getResources().getDisplayMetrics().density;
+                  for (String name : new String[]{"SmallWidget","WideWidget"}) {
+                      ComponentName provider = new ComponentName("dev.kuznetz.volna.preview","com.example.cross_player."+name);
+                      int id = host.allocateAppWidgetId();
+                      if (!mgr.bindAppWidgetIdIfAllowed(id, provider)) throw new AssertionError("Bind failed");
+                      box.addView(host.createView(this,id,mgr.getAppWidgetInfo(id)),
+                          (int)((name.startsWith("Small") ? 170 : 350)*scale), (int)(88*scale));
+                  }
+                  host.startListening();
+              }
+          }
+          JAVA
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/[0-9]* | sort -V | tail -1)
+          JAR=$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)
+          export PATH="$BT:$PATH"
+          javac --release 11 -cp "$JAR" -d out Host.java
+          d8 --min-api 26 --lib "$JAR" out/test/volnahost/Host.class
+          aapt2 link -o host.apk -I "$JAR" --manifest AndroidManifest.xml
+          zip -q host.apk classes.dex
+          keytool -genkeypair -alias test -keystore test.jks -storepass testonly -keypass testonly -keyalg RSA -dname CN=Emulator -validity 1
+          apksigner sign --ks test.jks --ks-pass pass:testonly host.apk
+          adb install host.apk
+          adb shell appwidget grantbind --package test.volnahost
+          python3 - <<'PY'
+          import wave,math,struct
+          with wave.open('Ocean.wav','wb') as f:
+              f.setparams((1,2,22050,0,'NONE','NONE'))
+              f.writeframes(b''.join(struct.pack('<h',int(sum(1200*math.sin(i*f*math.tau/22050)*math.sin(i*(n+1)*math.tau/22050) for n,f in enumerate([88,176,440,880,1450,2240,3370,4430])))) for i in range(22050))*120)
+          PY
+          adb shell mkdir -p /sdcard/Music/VolnaTest
+          ffmpeg -loglevel error -i Ocean.wav -metadata title="Night Drive Through the Long Northern Summer" -metadata artist="Chris" -b:a 128k Ocean.mp3
+          adb push Ocean.mp3 /sdcard/Music/VolnaTest/Ocean.mp3
+          adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/VolnaTest/Ocean.mp3
+          sleep 12
+          adb logcat -v brief > android.log &
+          adb shell monkey -p dev.kuznetz.volna.preview 1
+          sleep 20
+          python3 - <<'PY'
+          import re,subprocess,time,xml.etree.ElementTree as ET
+          def adb(*args):
+              return subprocess.check_output(['adb','shell',*args])
+          def tap(label):
+              for attempt in range(3):
+                  time.sleep(2)
+                  adb('uiautomator','dump','/sdcard/ui.xml')
+                  nodes=list(ET.fromstring(adb('cat','/sdcard/ui.xml')).iter('node'))
+                  wait=next((n for n in nodes if n.get('text')=='Close app'),None)
+                  if wait is not None:
+                      a,b,c,d=map(int,re.findall(r'\d+',wait.get('bounds')))
+                      adb('input','tap',str((a+c)//2),str((b+d)//2))
+                      continue
+                  for n in nodes:
+                      if label in ('Allow','Убрать') and label.lower() not in (n.get('text').lower(),n.get('content-desc').lower()): continue
+                      if label=='VolnaTest' and 'Отключить' in n.get('content-desc'): continue
+                      if label.lower() in (n.get('text')+' '+n.get('content-desc')).lower():
+                          a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
+                          if d-b < 20: continue
+                          print(label,n.get('bounds'))
+                          adb('input','tap',str((a+c)//2),str((b+d)//2))
+                          return
+              print([(n.get('text'),n.get('content-desc')) for n in nodes][:45])
+              raise RuntimeError(label)
+          def shot(name):
+              time.sleep(3)
+              with open(name+'.png','wb') as f:
+                  subprocess.run(['adb','exec-out','screencap','-p'],stdout=f,check=True)
+          shot('home')
+          tap('Мои папки')
+          tap('Добавить папку')
+          tap('Music')
+          tap('VolnaTest')
+          tap('Use this folder')
+          tap('Allow')
+          time.sleep(6)
+          shot('added')
+          def playing():
+              sessions=adb('dumpsys','media_session').decode().split('media-session dev.kuznetz.volna.preview/media-session')[-1]
+              assert 'package=dev.kuznetz.volna.preview' in sessions
+              state=sessions.split('state=PlaybackState',1)[1].split('}',1)[0]
+              print('Session',state[:350])
+              return 'state=PLAYING' in state
+          assert not playing(), 'Folder import started audio'
+          def count(expected):
+              for _ in range(4):
+                  time.sleep(2)
+                  adb('uiautomator','dump','/sdcard/ui.xml')
+                  xml=adb('cat','/sdcard/ui.xml').decode()
+                  if 'Треков: '+str(expected) in xml:
+                      print('Verified track count', expected)
+                      return
+              print(re.findall('content-desc="([^"]+)"',xml)[-20:])
+              raise RuntimeError('Expected '+str(expected))
+          count(1)
+          target='/sdcard/Music/VolnaTest/Album/Second.mp3'
+          adb('mkdir','-p','/sdcard/Music/VolnaTest/Album')
+          def notify():
+              adb('am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+target)
+          def add():
+              subprocess.run(['adb','push','Ocean.mp3',target],check=True)
+              notify()
+          def remove():
+              adb('rm',target)
+              notify()
+          def back():
+              adb('am','start','-n','dev.kuznetz.volna.preview/com.example.cross_player.MainActivity')
+              time.sleep(4)
+          adb('input','keyevent','3')
+          time.sleep(2)
+          add()
+          back()
+          count(2)
+          shot('returned')
+          assert not playing()
+          adb('input','keyevent','3')
+          time.sleep(2)
+          remove()
+          back()
+          count(1)
+          print('Testing foreground broadcasts')
+          add()
+          count(2)
+          remove()
+          count(1)
+          assert not playing()
+          tap('VolnaTest')
+          tap('Ocean.mp3')
+          time.sleep(5)
+          assert playing()
+          add()
+          time.sleep(5)
+          assert playing()
+          shot('updated')
+          adb('am','start','-n','test.volnahost/.Host')
+          time.sleep(5)
+          shot('widgets')
+          adb('uiautomator','dump','/sdcard/widgets.xml')
+          xml=adb('cat','/sdcard/widgets.xml').decode()
+          print(xml[:2500])
+          assert 'Night Drive' in xml
+          assert xml.count('Пауза')>=2
+          tap('Пауза')
+          time.sleep(4)
+          assert not playing()
+          shot('paused')
+          tap('Воспроизвести')
+          time.sleep(4)
+          assert playing()
+          tap('Предыдущий трек')
+          time.sleep(4)
+          shot('next')
+          assert playing()
+          PY
+      - if: always()
+        run: |
+          tail -12 android.log
+          timeout 8 adb exec-out screencap -p > final.png
+          timeout 8 adb logcat -d | grep -Ei 'flutter|audioservice|volna' | tail -30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: emulator
+          path: '*.png'
+          retention-days: 1
