@@ -1,0 +1,30 @@
+name: Publish Volna 1.13.2
+on:
+  push:
+    branches: [publish-volna-1132]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: kuznetzdev/player_music
+    steps:
+      - name: Verify and publish signed packages from release build
+        run: |
+          gh run download 49128854995 -n cross-player-android-v1.13.2
+          mv app-arm64-v8a-release.apk Volna-1.13.2-Android-arm64.apk
+          gh api repos/kuznetzdev/player_music/actions/artifacts/16682184146/zip > Volna-1.13.2-Windows-x64.zip
+          gh run download 49130106312 -n emulator-2 -D emulator
+          mv emulator/demo.mp4 Volna-1.13.2-Relief.mp4
+          sha256sum -c <<'SUMS'
+          0850f4a439fd9704434cbed93ccc819dbcadaeae01dda5b6bf8bb03bc162bfef  Volna-1.13.2-Relief.mp4
+          0b645871b54e2a5c90fb4e10f41f078628751b96e3665870cc410781a3dd7653  Volna-1.13.2-Android-arm64.apk
+          1d54c817a8ebec86b092a6fe12ba61fcd58465f13a0dc074bf4387b0ab2b10bc  Volna-1.13.2-Windows-x64.zip
+          SUMS
+          gh release create v1.13.2 --verify-tag --title 'Волна 1.13.2' --notes 'Обновили «Рельеф» и переходы между треками, цветами и темами. Добавили медленные свайпы по обложке. Анализ частот отключается на паузе, под обложкой и в фоне. Уведомления с запросом на краткое приглушение больше не ставят музыку на паузу. При временной потере аудиофокуса из-за звонка трек приостанавливается.' Volna-1.13.2-Android-arm64.apk Volna-1.13.2-Windows-x64.zip Volna-1.13.2-Relief.mp4
+          gh api repos/kuznetzdev/player_music/releases/latest > release.json
+          jq '{tag_name,assets:[.assets[]|{browser_download_url,digest}]}' release.json
+          jq -e '.tag_name=="v1.13.2" and ([.assets[]|select(.name|endswith(".mp4")|not)|.digest]|sort)==["sha256:0b645871b54e2a5c90fb4e10f41f078628751b96e3665870cc410781a3dd7653","sha256:1d54c817a8ebec86b092a6fe12ba61fcd58465f13a0dc074bf4387b0ab2b10bc"]' release.json
