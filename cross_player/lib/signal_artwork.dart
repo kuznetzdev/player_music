@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+import 'dart:typed_data' as typed;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -361,40 +363,22 @@ class SignalArtworkPainter extends CustomPainter {
         ).createShader(rect),
     );
     if (idle && !rect.isEmpty) {
-      final w = size.width;
-      final h = size.height;
-      final ink = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.25
-        ..shader = LinearGradient(
-          colors: [
-            palette.primary.withValues(alpha: 0),
-            palette.primary,
-            palette.secondary,
-            palette.accent.withValues(alpha: 0),
-          ],
-        ).createShader(rect);
-      for (var i = 0; i < 16; i++) {
-        final t = i / 15;
-        final wave = Path()
-          ..moveTo(0, h * .54)
-          ..cubicTo(
-            w * .23,
-            h * (.53 - .4 * t),
-            w * .32,
-            h * (1.33 - .58 * t),
-            w * .51,
-            h * .48,
-          )
-          ..cubicTo(
-            w * .70,
-            h * (-.32 + .67 * t),
-            w * .78,
-            h * (.52 + .32 * t),
-            w,
-            h * .48,
-          );
-        canvas.drawPath(wave, ink);
+      for (var i = 0; i < 12; i++) {
+        final t = i / 11;
+        _ribbon(
+          canvas,
+          rect,
+          Color.lerp(palette.primary, palette.secondary, t)!,
+          1.2,
+          (u) {
+            final envelope = math.sin(math.pi * u);
+            return size.height *
+                (.5 +
+                    envelope *
+                        (.23 * math.sin(2 * math.pi * u + t * 1.5) +
+                            .19 * (t - .5)));
+          },
+        );
       }
       return;
     }
@@ -441,22 +425,15 @@ class SignalArtworkPainter extends CustomPainter {
     final radius = math.min(pitch * .31, area.height * .025);
     final floor = area.top + area.height * .79;
     final range = area.height * .68;
-    final gradient = LinearGradient(
-      colors: [
-        palette.primary,
-        Color.lerp(palette.primary, palette.secondary, .5)!,
-        palette.secondary,
-        palette.accent,
-      ],
-    ).createShader(area);
-    final bars = Paint()..shader = gradient;
+    final bars = Paint();
     final cap = Paint()..color = const Color(0xffecfaff);
-    final reflection = Paint()
-      ..shader = gradient
-      ..color = const Color(0x38ffffff);
+    final reflection = Paint();
     for (var i = 0; i < bands.length; i++) {
       final x = area.left + pitch * (i + .5);
       final level = math.sqrt(bands[i].clamp(0.0, 1.0));
+      final color = _bandColor(i, level);
+      bars.color = color;
+      reflection.color = color.withValues(alpha: .22);
       final height = range * level;
       final top = floor - height;
       final corners = Radius.circular(radius);
@@ -500,13 +477,40 @@ class SignalArtworkPainter extends CustomPainter {
     }
   }
 
+  // A bounded strip avoids tessellating many overlapping stroked paths.
+  void _ribbon(
+    Canvas canvas,
+    Rect area,
+    Color color,
+    double thickness,
+    double Function(double) height,
+  ) {
+    const steps = 120;
+    final points = typed.Float32List((steps + 1) * 4);
+    final colors = typed.Int32List((steps + 1) * 2);
+    for (var i = 0; i <= steps; i++) {
+      final u = i / steps;
+      final y = height(u);
+      points[4 * i] = points[4 * i + 2] = area.left + u * area.width;
+      points[4 * i + 1] = y - thickness / 2;
+      points[4 * i + 3] = y + thickness / 2;
+      final fade = math.min(1.0, math.min(u, 1 - u) * 9);
+      colors[2 * i] = colors[2 * i + 1] = color
+          .withValues(alpha: color.a * fade)
+          .toARGB32();
+    }
+    final strip = ui.Vertices.raw(
+      ui.VertexMode.triangleStrip,
+      points,
+      colors: colors,
+    );
+    canvas.drawVertices(strip, BlendMode.dst, Paint());
+    strip.dispose();
+  }
+
   // The front ridge is live. Older spectra recede over four seconds.
   void _drawRelief(Canvas canvas, Rect area) {
     if (area.isEmpty || bands.isEmpty) return;
-    final line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeJoin = StrokeJoin.round;
-    final fill = Paint();
     for (var layer = 20; layer >= 0; layer--) {
       final age = layer * 5 - historyOffset;
       if (layer > 0 && age >= history.length) continue;
@@ -515,48 +519,36 @@ class SignalArtworkPainter extends CustomPainter {
       final left = area.center.dx - width / 2;
       final base = area.height * (.83 - .49 * depth);
       final scale = area.height * (.56 - .28 * depth);
-      final pitch = width / (bands.length + 1);
+
       final a = layer == 0 ? bands : history[age.floor()];
       final b = layer == 0
           ? bands
           : history[math.min(age.ceil(), history.length - 1)];
       final mix = age - age.floor();
-      final curve = Path()..moveTo(left, base);
-      var x = left;
-      var y = base;
-      for (var i = 0; i < bands.length; i++) {
-        final nextX = left + (i + 1) * pitch;
-        final level = a[i] + (b[i] - a[i]) * mix;
-        final nextY = base - math.sqrt(level) * scale;
-        curve.quadraticBezierTo(x, y, (x + nextX) / 2, (y + nextY) / 2);
-        x = nextX;
-        y = nextY;
-      }
-      curve.quadraticBezierTo(x, y, left + width, base);
       final color = Color.lerp(palette.primary, palette.secondary, depth)!;
       final crest = layer == 0 ? Color.lerp(color, Colors.white, .32)! : color;
-      final bounds = Rect.fromLTWH(left, base - scale, width, scale);
-      fill.shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          crest.withValues(alpha: .32 * (1 - depth)),
-          const Color(0xff0c1121).withValues(alpha: .82),
-        ],
-      ).createShader(bounds);
-      canvas.drawPath(curve, fill);
-      line
-        ..strokeWidth = layer == 0 ? 2.2 : 1.35 - .6 * depth
-        ..shader = LinearGradient(
-          colors: [
-            crest.withValues(alpha: 0),
-            crest.withValues(alpha: 1 - .89 * depth),
-            crest.withValues(alpha: 1 - .89 * depth),
-            crest.withValues(alpha: 0),
-          ],
-          stops: const [0, .12, .88, 1],
-        ).createShader(bounds);
-      canvas.drawPath(curve, line);
+      final levels = List<double>.generate(
+        bands.length,
+        (i) => math.sqrt(a[i] + (b[i] - a[i]) * mix),
+      );
+      _ribbon(
+        canvas,
+        Rect.fromLTWH(left, 0, width, area.height),
+        crest.withValues(alpha: 1 - .88 * depth),
+        layer == 0 ? 2.6 : 1.6 - .55 * depth,
+        (u) {
+          final x = u * (levels.length - 1);
+          final i = x.floor();
+          final f = x - i;
+          final prev = levels[math.max(0, i - 1)];
+          final next = levels[math.min(levels.length - 1, i + 1)];
+          final value =
+              .5 * (1 - f) * (1 - f) * prev +
+              (.5 + f - f * f) * levels[i] +
+              .5 * f * f * next;
+          return base - scale * value;
+        },
+      );
     }
   }
 
