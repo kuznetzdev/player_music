@@ -1,0 +1,24 @@
+name: Publish Volna 1.10.1
+on:
+  push:
+    branches: [publish-volna-1101]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: kuznetzdev/player_music
+    steps:
+      - name: Verify and publish signed packages from release build
+        run: |
+          gh run download 49044874899 -n cross-player-android-v1.10.1
+          mv app-arm64-v8a-release.apk Volna-1.10.1-Android-arm64.apk
+          gh api repos/kuznetzdev/player_music/actions/artifacts/16646154202/zip > Volna-1.10.1-Windows-x64.zip
+          sha256sum -c <<'SUMS'
+          30823f5d859e351f2dbb051885e9b2a1a99f9b23ca1f5451431c95fd3bd6bad2  Volna-1.10.1-Android-arm64.apk
+          cc0beecd60f8218f2705d85bf4db9d5aca912e41ef5513cf795f4e87080a0e63  Volna-1.10.1-Windows-x64.zip
+          SUMS
+          gh release create v1.10.1 --verify-tag --title 'Волна 1.10.1' --notes 'Папки и отдельные файлы сохраняются между запусками. Подключайте, раскрывайте, обновляйте и отключайте папки в разделе «Папки». Оригиналы остаются на устройстве. Обновили визуализацию и расположение кнопок воспроизведения.' Volna-1.10.1-Android-arm64.apk Volna-1.10.1-Windows-x64.zip
