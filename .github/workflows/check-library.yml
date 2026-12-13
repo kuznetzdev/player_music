@@ -27,8 +27,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: kuznetzdev/player_music
         run: |
-          until [ "$(gh run view 49044312356 --json status --jq .status)" = completed ]; do sleep 45; done
-          gh run download 49044312356 -n cross-player-android-v1.10.0
+          until [ "$(gh run view 49044874899 --json status --jq .status)" = completed ]; do sleep 45; done
+          gh run download 49044874899 -n cross-player-android-v1.10.1
       - name: Check playback with a generated tone
         run: |
           sudo apt-get install -y libpulse0 libxkbcommon-x11-0 libxcb-cursor0
@@ -70,6 +70,8 @@ jobs:
                       adb('input','tap',str((a+c)//2),str((b+d)//2))
                       continue
                   for n in nodes:
+                      if label=='Allow' and n.get('text').lower()!='allow': continue
+                      if label=='VolnaTest' and 'Отключить' in n.get('content-desc'): continue
                       if label.lower() in (n.get('text')+' '+n.get('content-desc')).lower():
                           a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
                           print(label,n.get('bounds'))
@@ -98,6 +100,9 @@ jobs:
           tap('VolnaTest')
           shot('expanded')
           tap('Ocean')
+          time.sleep(2)
+          adb('input','swipe','360','300','360','1320','450')
+          shot('playing')
           time.sleep(6)
           assert b'Ocean' in adb('dumpsys','media_session')
           tap('Отключить папку')
