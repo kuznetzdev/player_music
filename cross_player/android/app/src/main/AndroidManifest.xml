@@ -8,6 +8,20 @@
         android:label="Волна"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <activity android:name=".WidgetControlActivity" android:exported="false"
+            android:theme="@android:style/Theme.NoDisplay" android:excludeFromRecents="true"/>
+        <receiver android:name=".SmallWidget" android:exported="false" android:label="Волна · Кнопки">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_small"/>
+        </receiver>
+        <receiver android:name=".WideWidget" android:exported="false" android:label="Волна · Трек">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wide"/>
+        </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.update-provider"

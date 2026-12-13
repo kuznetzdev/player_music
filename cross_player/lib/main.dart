@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'app_updates.dart';
+import 'home_widgets.dart';
 import 'collections.dart';
 import 'palette_button.dart';
 import 'playback_art.dart';
@@ -166,7 +167,7 @@ Future<void> main() async {
         androidStopForegroundOnPause: false,
       ),
     );
-    unawaited(androidPlayer.restoreLibrary());
+    unawaited(connectWidgets(androidPlayer));
     runApp(
       WaveApp(
         playerController: androidPlayer,

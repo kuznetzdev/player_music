@@ -1,0 +1,24 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/panel"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_panel" android:gravity="center"
+    android:paddingHorizontal="4dp" android:orientation="horizontal">
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="wrap_content" android:paddingStart="12dp"
+        android:orientation="vertical">
+        <TextView android:id="@+id/song" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end"
+            android:textStyle="bold" android:textSize="16sp" android:textColor="#FFFFFF" android:text="Волна"/>
+        <TextView android:id="@+id/artist" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end"
+            android:textSize="12sp" android:textColor="#87E4D7" android:text="Открыть плеер"/>
+    </LinearLayout>
+    <ImageView android:id="@+id/prev" android:layout_width="44dp" android:layout_height="44dp"
+         android:scaleType="centerInside"
+        android:contentDescription="Предыдущий трек" android:src="@drawable/widget_prev"/>
+    <ImageView android:id="@+id/play" android:layout_width="44dp" android:layout_height="44dp"
+        android:background="@drawable/widget_disc" android:scaleType="centerInside"
+        android:contentDescription="Воспроизвести" android:src="@drawable/widget_play"/>
+    <ImageView android:id="@+id/next" android:layout_width="44dp" android:layout_height="44dp"
+         android:scaleType="centerInside"
+        android:contentDescription="Следующий трек" android:src="@drawable/widget_next"/>
+</LinearLayout>

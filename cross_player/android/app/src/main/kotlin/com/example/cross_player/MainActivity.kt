@@ -61,6 +61,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        if (!flutterEngine.plugins.has(WidgetPlugin::class.java)) flutterEngine.plugins.add(WidgetPlugin())
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATE_CHANNEL).setMethodCallHandler { call, result ->
             if (call.method != "install") {
                 result.notImplemented()

@@ -28,7 +28,20 @@ class FlowingTitle extends StatelessWidget {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         );
-        if (!active || !bounds.hasBoundedWidth) return label;
+        if (!bounds.hasBoundedWidth || bounds.maxWidth < 48) return label;
+        if (!active) {
+          return Row(
+            children: [
+              Icon(
+                Icons.graphic_eq_rounded,
+                size: 18,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(child: label),
+            ],
+          );
+        }
         final painter = TextPainter(
           text: TextSpan(
             text: text,
@@ -40,10 +53,10 @@ class FlowingTitle extends StatelessWidget {
         final width = painter.width.ceilToDouble();
         final height = painter.height.ceilToDouble();
         painter.dispose();
-        if (width <= bounds.maxWidth) return label;
+        final scroll = width > bounds.maxWidth - 24;
         return _Loop(
-          key: ValueKey((text, width)),
-          width: width,
+          key: ValueKey((text, width, scroll)),
+          width: scroll ? width : 0,
           height: height,
           label: Text(text, style: style, maxLines: 1, softWrap: false),
         );
@@ -102,36 +115,38 @@ class _LoopState extends State<_Loop> with SingleTickerProviderStateMixin {
             ),
             const SizedBox(width: 6),
             Expanded(
-              child: ClipRect(
-                child: OverflowBox(
-                  alignment: Alignment.centerLeft,
-                  minWidth: 2 * pitch,
-                  maxWidth: 2 * pitch,
-                  child: AnimatedBuilder(
-                    animation: controller,
-                    builder: (context, child) => Transform.translate(
-                      offset: Offset((controller.value - 1) * pitch, 0),
-                      child: child,
-                    ),
-                    child: Row(
-                      textDirection: TextDirection.ltr,
-                      children: [
-                        for (var i = 0; i < 2; i++)
-                          SizedBox(
-                            width: pitch,
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: ExcludeSemantics(
-                                excluding: i == 0,
-                                child: widget.label,
-                              ),
-                            ),
+              child: widget.width == 0
+                  ? widget.label
+                  : ClipRect(
+                      child: OverflowBox(
+                        alignment: Alignment.centerLeft,
+                        minWidth: 2 * pitch,
+                        maxWidth: 2 * pitch,
+                        child: AnimatedBuilder(
+                          animation: controller,
+                          builder: (context, child) => Transform.translate(
+                            offset: Offset((controller.value - 1) * pitch, 0),
+                            child: child,
                           ),
-                      ],
+                          child: Row(
+                            textDirection: TextDirection.ltr,
+                            children: [
+                              for (var i = 0; i < 2; i++)
+                                SizedBox(
+                                  width: pitch,
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: ExcludeSemantics(
+                                      excluding: i == 0,
+                                      child: widget.label,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ),
             ),
           ],
         ),
