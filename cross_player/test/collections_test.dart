@@ -47,15 +47,17 @@ void main() {
   testWidgets('plays selected available track after missing entries', (
     tester,
   ) async {
-    final directory = await Directory.systemTemp.createTemp(
+    final directory = Directory.systemTemp.createTempSync(
       'collections-widget-',
     );
     addTearDown(() => directory.delete(recursive: true));
     final collections = MusicCollections(directory: directory);
     addTearDown(collections.dispose);
-    await collections.toggleFavorite('/missing');
-    await collections.toggleFavorite('/a');
-    await collections.toggleFavorite('/b');
+    await tester.runAsync(() async {
+      await collections.toggleFavorite('/missing');
+      await collections.toggleFavorite('/a');
+      await collections.toggleFavorite('/b');
+    });
     final player = PlayerController(
       audioOutput: FakeAudioOutput(),
       libraryStorage: MemoryLibraryStorage(
@@ -84,6 +86,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(player.currentTrack?.path, '/b');
     expect(player.queueIndices.map((i) => player.tracks[i].path), ['/a', '/b']);
+    await player.pause();
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
