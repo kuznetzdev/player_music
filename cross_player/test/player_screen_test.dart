@@ -66,7 +66,7 @@ void main() {
     final controls = find.byType(TransportControls);
     final controlsPosition = tester.getTopLeft(controls);
     expect(artwork().shape, SignalShape.spectrum);
-    await tester.tap(find.widgetWithText(TextButton, 'Визуализация'));
+    await tester.tap(find.byTooltip('Визуализация'));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
     expect(tester.getTopLeft(controls), controlsPosition);

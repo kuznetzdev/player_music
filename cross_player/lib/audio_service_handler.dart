@@ -22,7 +22,7 @@ class SoLoudAudioHandler extends BaseAudioHandler
   final AudioSession _session;
   String? _activeMediaId;
   Duration? _activeDuration;
-  List<String> _queueIds = const [];
+  int _queueRevision = -1;
   PlaybackState? _lastPlaybackState;
   DateTime? _lastPositionUpdate;
   Duration _lastReportedPosition = Duration.zero;
@@ -124,16 +124,16 @@ class SoLoudAudioHandler extends BaseAudioHandler
     }
 
     final tracks = _player.tracks;
-    if (tracks.length != _queueIds.length) {
+    if (_queueRevision != _player.libraryRevision) {
       final items = <MediaItem>[
         for (var index = 0; index < tracks.length; index++)
           MediaItem(
-            id: _mediaId(index),
+            id: 'volna-${_player.libraryRevision}-$index',
             title: tracks[index].name,
             artist: 'Волна',
           ),
       ];
-      _queueIds = items.map((item) => item.id).toList(growable: false);
+      _queueRevision = _player.libraryRevision;
       queue.add(items);
     }
 
@@ -141,7 +141,7 @@ class SoLoudAudioHandler extends BaseAudioHandler
     final track = _player.currentTrack;
     final currentId = track == null || _stopped || completed
         ? null
-        : _mediaId(_player.currentIndex);
+        : 'volna-${_player.libraryRevision}-${_player.currentIndex}';
     if (currentId != _activeMediaId || _activeDuration != _player.duration) {
       _activeMediaId = currentId;
       _activeDuration = _player.duration;
@@ -218,6 +218,4 @@ class SoLoudAudioHandler extends BaseAudioHandler
       playbackState.add(state);
     }
   }
-
-  String _mediaId(int index) => 'volna-track-$index';
 }

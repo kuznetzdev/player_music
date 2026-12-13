@@ -23,15 +23,27 @@ const _audioExtensions = {
   'wma',
 };
 
-Future<List<({String name, String path})>?> pickMusicFolder() async {
+typedef MusicItem = ({String name, String path});
+
+Future<String?> pickMusicFolderPath() async {
+  if (Platform.isAndroid) {
+    return _media.invokeMethod<String>('pickFolder');
+  }
   final directory = await FilePicker.pickDirectory(
     dialogTitle: 'Выберите папку с музыкой',
   );
   if (directory == null) return null;
-  if (directory.scheme == 'content' && Platform.isAndroid) {
+  if (directory.scheme != 'file') {
+    throw const FileSystemException('Папка недоступна');
+  }
+  return Directory.fromUri(directory).path;
+}
+
+Future<List<MusicItem>> listMusicFolder(String folder) async {
+  if (Platform.isAndroid && folder.startsWith('content://')) {
     final items = await _media.invokeListMethod<Map<Object?, Object?>>(
       'listFolder',
-      {'uri': directory.toString()},
+      {'uri': folder},
     );
     return [
       for (final item in items ?? const <Map<Object?, Object?>>[])
@@ -39,13 +51,35 @@ Future<List<({String name, String path})>?> pickMusicFolder() async {
           (name: name, path: uri),
     ];
   }
-  if (directory.scheme != 'file') {
-    throw const FileSystemException('Папка недоступна');
-  }
-  final paths = await scanMusicDirectory(Directory.fromUri(directory));
+  final paths = await scanMusicDirectory(Directory(folder));
   return [
     for (final file in paths)
       (name: file.uri.pathSegments.last, path: file.path),
+  ];
+}
+
+Future<List<MusicItem>?> pickMusicFolder() async {
+  final folder = await pickMusicFolderPath();
+  return folder == null ? null : listMusicFolder(folder);
+}
+
+Future<List<MusicItem>?> pickMusicFiles() async {
+  if (Platform.isAndroid) {
+    final items = await _media.invokeListMethod<Map<Object?, Object?>>(
+      'pickFiles',
+    );
+    if (items == null) return null;
+    return [
+      for (final item in items)
+        if (item case {'name': final String name, 'uri': final String uri})
+          (name: name, path: uri),
+    ];
+  }
+  final files = await FilePicker.pickFiles(type: FileType.audio);
+  if (files.isEmpty) return null;
+  return [
+    for (final file in files)
+      if (file.path case final String path) (name: file.name, path: path),
   ];
 }
 

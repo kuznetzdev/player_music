@@ -13,6 +13,7 @@ import 'app_updates.dart';
 import 'audio_service_handler.dart';
 import 'palette_preferences.dart';
 import 'player_controller.dart';
+import 'library_panel.dart';
 import 'player_themes.dart';
 import 'equalizer_panel.dart';
 import 'seek_bar.dart';
@@ -154,6 +155,7 @@ Future<void> main() async {
         androidStopForegroundOnPause: false,
       ),
     );
+    unawaited(androidPlayer.restoreLibrary());
     runApp(
       WaveApp(
         playerController: androidPlayer,
@@ -164,6 +166,7 @@ Future<void> main() async {
     return;
   }
   final playerController = PlayerController();
+  unawaited(playerController.restoreLibrary());
   runApp(
     WaveApp(
       playerController: playerController,
@@ -251,7 +254,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final _queueSearchFocus = FocusNode();
   List<int> _queueMatches = const [];
   String _queueMatchQuery = '';
-  int _queueMatchTrackCount = -1;
+  int _queueRevision = -1;
+  bool _foldersOpen = false;
+  final _libraryKey = GlobalKey();
+
+  void _showLibrary(bool folders, {bool focusSearch = false}) {
+    setState(() => _foldersOpen = folders);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _libraryKey.currentContext;
+      if (!mounted || target == null) return;
+      if (focusSearch) _queueSearchFocus.requestFocus();
+      Scrollable.ensureVisible(
+        target,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
   SignalShape _signalShape = SignalShape.spectrum;
   double _signalIntensity = .65;
   bool _signalSettingsOpen = false;
@@ -398,8 +420,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           control: true,
           includeRepeats: false,
         ): player.togglePlayback,
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
-            _queueSearchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+            _showLibrary(false, focusSearch: true),
         const SingleActivator(
           LogicalKeyboardKey.arrowLeft,
           control: true,
@@ -452,8 +474,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   children: [
                     _header(shortcuts: shortcuts, wide: wide),
                     SizedBox(height: wide ? 21 : 15),
-                    Divider(height: 1, color: _colors.outlineVariant),
-                    SizedBox(height: wide ? 22 : 16),
+
                     AnimatedSize(
                       duration: MediaQuery.disableAnimationsOf(context)
                           ? Duration.zero
@@ -543,10 +564,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             else ...[
                               nowPlaying,
                               const SizedBox(height: 24),
-                              Divider(height: 1, color: _colors.outlineVariant),
-                              const SizedBox(height: 16),
+
                               _queue(
-                                height: player.tracks.length > 10
+                                height:
+                                    _foldersOpen || player.tracks.length > 10
                                     ? queueHeight
                                     : null,
                               ),
@@ -654,6 +675,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         runSpacing: 8,
         children: [
           _paletteMenu(wide),
+          IconButton(
+            tooltip: 'Мои папки',
+            onPressed: () => _showLibrary(true),
+            icon: const Icon(Icons.folder_open_rounded),
+          ),
           Tooltip(
             message: shortcuts
                 ? 'Добавить файлы (Ctrl+O) или папку (Ctrl+Shift+O)'
@@ -683,25 +709,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
               ],
               child: Container(
-                constraints: const BoxConstraints(minHeight: 48),
-                padding: EdgeInsets.symmetric(horizontal: wide ? 16 : 10),
+                constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
                 decoration: BoxDecoration(
                   color: _colors.primary,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(24),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.add_rounded, color: _colors.onPrimary, size: 21),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Добавить',
-                      style: TextStyle(
-                        color: _colors.onPrimary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
+                child: Icon(
+                  Icons.add_rounded,
+                  color: _colors.onPrimary,
+                  size: 26,
                 ),
               ),
             ),
@@ -752,26 +768,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       child: Container(
         constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
         padding: EdgeInsets.symmetric(horizontal: wide ? 12 : 6),
-        decoration: BoxDecoration(
-          color: _colors.surfaceContainerLow,
-          borderRadius: radius,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _PaletteSwatch(colors: _colors),
-            if (wide) ...[
-              const SizedBox(width: 8),
-              Text('Тема', style: TextStyle(color: _colors.onSurface)),
-            ],
-            Icon(
-              Icons.keyboard_arrow_down_rounded,
-              size: wide ? 19 : 16,
-              color: _colors.onSurfaceVariant,
-            ),
-          ],
-        ),
+        child: Icon(Icons.palette_outlined, color: _colors.onSurface),
       ),
     );
   }
@@ -828,23 +825,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     right: 8,
                     child: Semantics(
                       expanded: wide && _signalSettingsOpen,
-                      child: TextButton.icon(
-                        style: TextButton.styleFrom(
-                          foregroundColor: _colors.onSurface,
+                      child: IconButton.filledTonal(
+                        tooltip: 'Визуализация',
+                        style: IconButton.styleFrom(
                           backgroundColor: _colors.surface.withValues(
-                            alpha: .94,
+                            alpha: .82,
                           ),
-                          minimumSize: const Size(48, 48),
-                          shape: const StadiumBorder(),
+                          foregroundColor: _colors.onSurface,
                         ),
                         onPressed: () => _showSignalSettings(wide: wide),
                         icon: Icon(
                           wide && _signalSettingsOpen
                               ? Icons.expand_less_rounded
                               : Icons.tune_rounded,
-                          size: 18,
                         ),
-                        label: const Text('Визуализация'),
                       ),
                     ),
                   ),
@@ -865,9 +859,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           Padding(
             padding: EdgeInsets.fromLTRB(
-              wide ? 14 : 6,
-              wide ? 16 : 12,
-              wide ? 14 : 6,
+              wide ? 14 : 2,
+              wide ? 20 : 16,
+              wide ? 14 : 2,
               0,
             ),
             child: Column(
@@ -875,7 +869,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
               children: [
                 Row(
                   children: [
-                    Expanded(child: _trackName(track, wide: wide)),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _trackName(track, wide: wide),
+                          const SizedBox(height: 4),
+                          Text(
+                            status,
+                            style: TextStyle(
+                              color: isPlaying
+                                  ? _colors.primary
+                                  : _colors.onSurfaceVariant,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                     const SizedBox(width: 8),
                     IconButton.filledTonal(
                       tooltip: 'Эквалайзер',
@@ -884,34 +895,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 2),
-                Row(
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: isPlaying
-                            ? _colors.primary
-                            : _colors.onSurfaceVariant,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        status,
-                        style: TextStyle(
-                          color: isPlaying
-                              ? _colors.primary
-                              : _colors.onSurfaceVariant,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 8),
                 SeekBar(
                   key: ValueKey(player.currentTrack ?? player),
                   position: player.position,
@@ -1018,13 +1002,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _trackName(Track? track, {required bool wide}) {
-    final title = track?.name ?? 'Нет треков';
+    final title = track == null
+        ? 'Ваша музыка'
+        : p.basenameWithoutExtension(track.name);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Semantics(
       label: title,
       liveRegion: true,
       excludeSemantics: true,
       child: AnimatedSwitcher(
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.centerLeft,
+          children: [...previous, ?current],
+        ),
         duration: reduceMotion
             ? Duration.zero
             : const Duration(milliseconds: 190),
@@ -1062,9 +1052,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget _queue({double? height}) {
     final tracks = player.tracks;
     final query = normalizeQueueSearch(_queueSearch.text);
-    if (_queueMatchQuery != query || _queueMatchTrackCount != tracks.length) {
+    if (_queueMatchQuery != query || _queueRevision != player.libraryRevision) {
       _queueMatchQuery = query;
-      _queueMatchTrackCount = tracks.length;
+      _queueRevision = player.libraryRevision;
       _queueMatches = query.isEmpty
           ? const []
           : queueSearchIndices(tracks, query);
@@ -1075,45 +1065,64 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return _queueRow(index, tracks[index]);
     }
 
-    final heading = Padding(
-      padding: const EdgeInsets.all(16),
+    Widget tab(String label, bool folders) {
+      final selected = _foldersOpen == folders;
+      return Expanded(
+        child: Semantics(
+          selected: selected,
+          child: TextButton(
+            onPressed: () => setState(() => _foldersOpen = folders),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              backgroundColor: selected
+                  ? _colors.primaryContainer
+                  : Colors.transparent,
+              foregroundColor: selected
+                  ? _colors.onPrimaryContainer
+                  : _colors.onSurfaceVariant,
+            ),
+            child: Text(label, textAlign: TextAlign.center),
+          ),
+        ),
+      );
+    }
+
+    final heading = Container(
+      key: _libraryKey,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: _colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(28),
+      ),
       child: Row(
         children: [
-          Icon(Icons.queue_music_rounded, size: 22, color: _colors.primary),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              'Очередь',
-              style: TextStyle(
-                color: _colors.onSurface,
-
-                fontSize: 19,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -.15,
-              ),
-            ),
+          tab(
+            query.isEmpty
+                ? 'Очередь · ${tracks.length}'
+                : 'Найдено · $visibleCount',
+            false,
           ),
-          if (visibleCount > 0)
-            Semantics(
-              liveRegion: true,
-              label: query.isEmpty
-                  ? 'Треков в очереди: $visibleCount'
-                  : 'Найдено $visibleCount из ${tracks.length} треков',
-              excludeSemantics: true,
-              child: Text(
-                query.isEmpty
-                    ? '$visibleCount'
-                    : '$visibleCount/${tracks.length}',
-                style: TextStyle(
-                  color: _colors.onSurfaceVariant,
-                  fontSize: 13,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
+          tab('Папки · ${player.libraryFolders.length}', true),
         ],
       ),
     );
+    if (_foldersOpen) {
+      return SizedBox(
+        height: height ?? 420,
+        child: Column(
+          children: [
+            heading,
+            Expanded(
+              child: LibraryPanel(
+                player: player,
+                row: (i) => _queueRow(i, tracks[i]),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     final content = tracks.isEmpty
         ? const _EmptyQueue()
         : query.isNotEmpty && _queueMatches.isEmpty
@@ -1144,7 +1153,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           heading,
-          Divider(height: 1, color: _colors.outlineVariant),
+          if (player.libraryBusy) const LinearProgressIndicator(),
           if (tracks.isNotEmpty) _queueSearchField(),
           if (height == null) content else Expanded(child: content),
         ],
@@ -1153,7 +1162,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _queueSearchField() => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 9, 12, 2),
+    padding: const EdgeInsets.fromLTRB(0, 12, 0, 2),
     child: CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): _clearQueueSearch,
@@ -1321,12 +1330,12 @@ class _EmptyQueue extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Очередь пуста',
+              'Добавьте музыку кнопкой «+» или подключите папку.',
               style: TextStyle(
                 color: colors.onSurface,
 
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
               ),
             ),
           ],

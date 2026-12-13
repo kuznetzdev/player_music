@@ -7,6 +7,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import android.app.Activity
 import android.util.Log
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -20,6 +22,7 @@ import java.util.concurrent.Executors
 class MainActivity : AudioServiceActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    private var pendingPicker: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -48,6 +51,30 @@ class MainActivity : AudioServiceActivity() {
             }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method == "pickFolder" || call.method == "pickFiles") {
+                if (pendingPicker != null) {
+                    result.error("picker_busy", "A picker is already open", null)
+                    return@setMethodCallHandler
+                }
+                val folder = call.method == "pickFolder"
+                val intent = Intent(if (folder) Intent.ACTION_OPEN_DOCUMENT_TREE else Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                    if (!folder) {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "audio/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                }
+                try {
+                    pendingPicker = result
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, if (folder) PICK_FOLDER else PICK_FILES)
+                } catch (error: Exception) {
+                    pendingPicker = null
+                    result.error("picker_failed", "Unable to open the document picker", null)
+                }
+                return@setMethodCallHandler
+            }
             if (call.method != "listFolder" && call.method != "cacheFile") {
                 result.notImplemented()
                 return@setMethodCallHandler
@@ -79,6 +106,44 @@ class MainActivity : AudioServiceActivity() {
                     main.post { result.error("media_io", "Unable to access the selected media", null) }
                 }
             }
+        }
+    }
+
+    @Deprecated("Activity result API")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_FOLDER && requestCode != PICK_FILES) return
+        val result = pendingPicker ?: return
+        pendingPicker = null
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            result.success(null)
+            return
+        }
+        try {
+            val uris = if (data.clipData != null) {
+                val clip = data.clipData!!
+                (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+            } else listOfNotNull(data.data)
+            if (uris.isEmpty()) throw IOException("No selected documents")
+            for (uri in uris) {
+                require(uri.scheme == "content") { "A content URI is required" }
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (requestCode == PICK_FOLDER) {
+                require(uris.size == 1 && DocumentsContract.isTreeUri(uris[0]))
+                result.success(uris[0].toString())
+            } else {
+                val items = uris.map { uri ->
+                    val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }?.takeIf(String::isNotBlank) ?: throw IOException("Document name unavailable")
+                    mapOf("name" to name, "uri" to uri.toString())
+                }
+                result.success(items)
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to retain selected documents", error)
+            result.error("media_permission", "Unable to retain access to selected media", null)
         }
     }
 
@@ -120,7 +185,7 @@ class MainActivity : AudioServiceActivity() {
                 }
             } ?: throw IOException("Unable to list SAF document")
         }
-        return result
+        return result.sortedWith(compareBy({ it.getValue("uri").lowercase() }, { it.getValue("uri") }))
     }
 
     private fun isAudio(name: String, mime: String): Boolean {
@@ -132,7 +197,7 @@ class MainActivity : AudioServiceActivity() {
 
     private fun cacheFile(uri: Uri, suppliedName: String): String {
         val extension = suppliedName.substringAfterLast('.', "")
-            .filter(Char::isLetterOrDigit)
+            .filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
             .take(10)
             .lowercase()
             .takeIf(String::isNotEmpty)
@@ -142,11 +207,6 @@ class MainActivity : AudioServiceActivity() {
         val suffix = extension?.let { ".$it" } ?: ""
         val directory = File(cacheDir, "picked_media").apply { mkdirs() }
         val destination = File(directory, "$key$suffix")
-        if (destination.isFile && destination.length() > 0) {
-            markUsedAndPrune(directory, destination)
-            return destination.absolutePath
-        }
-
         val temporary = File(directory, "$key$suffix.part")
         try {
             contentResolver.openInputStream(uri)?.use { input ->
@@ -257,6 +317,8 @@ class MainActivity : AudioServiceActivity() {
     }
 
     companion object {
+        private const val PICK_FOLDER = 47821
+        private const val PICK_FILES = 47822
         private const val CHANNEL = "dev.kuznetz.volna/media"
         private const val UPDATE_CHANNEL = "volna/update_install"
         private const val TAG = "VolnaMedia"

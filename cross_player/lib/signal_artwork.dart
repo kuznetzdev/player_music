@@ -301,7 +301,15 @@ class SignalArtworkPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    canvas.drawRect(rect, Paint()..color = palette.background);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xff111827), Color(0xff090d19), Color(0xff171322)],
+        ).createShader(rect),
+    );
     final low = bands.take(6).fold<double>(0, math.max) * .3;
     if (low > .001) {
       canvas.drawRect(
@@ -319,9 +327,9 @@ class SignalArtworkPainter extends CustomPainter {
     }
     final usable = Rect.fromLTWH(
       size.width * .035,
-      size.height * .05,
+      0,
       size.width * .93,
-      math.max(0.0, size.height - size.height * .05 - 54),
+      size.height,
     );
 
     switch (shape) {
@@ -341,39 +349,78 @@ class SignalArtworkPainter extends CustomPainter {
 
   void _drawSpectrum(Canvas canvas, Rect area) {
     if (area.isEmpty) return;
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    // Layer smooth curves around the same frequency samples.
-    for (var layer = 0; layer < 16; layer++) {
-      final t = layer / 15;
-      final color = Color.lerp(palette.secondary, palette.primary, t)!;
-      paint
-        ..color = color.withValues(alpha: .28 + .65 * t)
-        ..strokeWidth = layer == 15 ? 2.4 : 1.2;
-      final path = Path();
-      var previous = area.centerLeft;
-      path.moveTo(previous.dx, previous.dy);
-      for (var i = 0; i < 24; i++) {
-        final x = (i + 1) / 25;
-        final level = i < bands.length ? bands[i].clamp(0.0, 1.0) : 0.0;
-        final envelope = math.sin(math.pi * x);
-        final wave = math.sin(x * 9 - t * 3) * (.18 + .22 * level);
-        final point = Offset(
-          area.left + x * area.width,
-          area.center.dy + area.height * envelope * (wave + (t - .5) * .18),
-        );
-        final middle = (previous + point) / 2;
-        path.quadraticBezierTo(previous.dx, previous.dy, middle.dx, middle.dy);
-        previous = point;
+    // The signed width turns the surface over itself at each fold. Frequency
+    // bands displace the center line without changing the silhouette at rest.
+    const segments = 48;
+    const strips = 14;
+    final points = List<List<Offset>>.generate(strips + 1, (_) => []);
+    for (var i = 0; i <= segments; i++) {
+      final t = i / segments;
+      final band = math.min((t * 23).round(), bands.length - 1);
+      final level = band < 0 ? 0.0 : bands[band].clamp(0.0, 1.0);
+      final envelope = math.sin(math.pi * t);
+      final x = area.left + area.width * t;
+      final center =
+          area.center.dy +
+          area.height *
+              (.20 * math.sin(t * math.pi * 2 - .55) -
+                  .10 * (t - .5) -
+                  level * .055 * envelope);
+      final width =
+          area.height *
+          (.16 + .035 * envelope + kick * .012) *
+          math.cos(t * math.pi * 2.15 - .45);
+      for (var j = 0; j <= strips; j++) {
+        final across = j / strips * 2 - 1;
+        points[j].add(Offset(x, center + width * across));
       }
-      path.quadraticBezierTo(
-        previous.dx,
-        previous.dy,
-        area.right,
-        area.center.dy,
+    }
+
+    for (var j = 0; j < strips; j++) {
+      final path = Path()..moveTo(points[j][0].dx, points[j][0].dy);
+      for (var i = 1; i <= segments; i++) {
+        path.lineTo(points[j][i].dx, points[j][i].dy);
+      }
+      for (var i = segments; i >= 0; i--) {
+        path.lineTo(points[j + 1][i].dx, points[j + 1][i].dy);
+      }
+      path.close();
+      final edge = (j / (strips - 1) - .5).abs() * 2;
+      final shade = .28 + .72 * math.pow(1 - edge, .55).toDouble();
+      Color shaded(Color color) =>
+          Color.lerp(const Color(0xff171a30), color, shade)!;
+      canvas.drawPath(
+        path,
+        Paint()
+          ..shader = LinearGradient(
+            colors: [
+              shaded(const Color(0xff98e6d0)),
+              shaded(const Color(0xff4e827f)),
+              shaded(const Color(0xffe0d3ff)),
+              shaded(const Color(0xff8c6b9d)),
+              shaded(const Color(0xffffc6cb)),
+              shaded(const Color(0xffaa8ab8)),
+              shaded(const Color(0xffa0e6d5)),
+            ],
+            stops: const [0, .16, .32, .49, .65, .81, 1],
+          ).createShader(area),
       );
-      canvas.drawPath(path, paint);
+    }
+
+    // Fine, continuous specular lines give the folds a satin finish.
+    for (final j in [2, 5, 9, 12]) {
+      final path = Path()..moveTo(points[j][0].dx, points[j][0].dy);
+      for (var i = 1; i <= segments; i++) {
+        path.lineTo(points[j][i].dx, points[j][i].dy);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = j == 5 ? 1.1 : .55
+          ..color = const Color(0xfff3fffa)
+              .withValues(alpha: j == 5 ? .32 : .14),
+      );
     }
   }
 
