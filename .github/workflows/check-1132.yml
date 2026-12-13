@@ -32,7 +32,7 @@ jobs:
           GH_REPO: kuznetzdev/player_music
         run: |
           until [ "$(gh run view 49128854995 --json status --jq .status)" = completed ]; do sleep 45; done
-          gh run download RUN_ID -n cross-player-android-v1.13.2
+          gh run download 49128854995 -n cross-player-android-v1.13.2
       - name: Check playback with a generated tone
         run: |
           sudo apt-get install -y libpulse0 libxkbcommon-x11-0 libxcb-cursor0
