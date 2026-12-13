@@ -49,6 +49,7 @@ class _SignalArtworkState extends State<SignalArtwork>
     value: 1,
     duration: const Duration(milliseconds: 380),
   );
+  late final _relief = _ReliefMesh();
   SignalArtworkPalette? _startPalette;
   SignalArtworkPalette? _shownPalette;
 
@@ -312,7 +313,10 @@ class _SignalArtworkState extends State<SignalArtwork>
                   );
             _shownPalette = current;
             return CustomPaint(
-              painter: SignalArtworkPainter(
+              painter: SignalArtworkPainter._(
+                relief: widget.shape == SignalShape.spectrogram
+                    ? _relief
+                    : null,
                 shape: widget.shape,
                 idle:
                     (!widget.playing || widget.intensity <= 0) &&
@@ -360,9 +364,10 @@ class SignalArtworkPalette {
 }
 
 class SignalArtworkPainter extends CustomPainter {
-  const SignalArtworkPainter({
+  const SignalArtworkPainter._({
+    required this._relief,
     required this.shape,
-    this.idle = false,
+    required this.idle,
     required this.bands,
     required this.peaks,
     required this.history,
@@ -372,6 +377,7 @@ class SignalArtworkPainter extends CustomPainter {
   });
 
   final SignalShape shape;
+  final _ReliefMesh? _relief;
   final bool idle;
   final List<double> bands;
   final List<double> peaks;
@@ -442,7 +448,9 @@ class SignalArtworkPainter extends CustomPainter {
       case SignalShape.spectrum:
         _drawSpectrum(canvas, usable);
       case SignalShape.spectrogram:
-        _drawRelief(canvas, rect);
+        if (!size.isEmpty && bands.isNotEmpty) {
+          _relief!.draw(canvas, size, palette, _ridgeLevels);
+        }
       case SignalShape.ring:
         _drawOrbit(canvas, usable);
     }
@@ -582,83 +590,6 @@ class SignalArtworkPainter extends CustomPainter {
     }, growable: false);
   }
 
-  void _drawRelief(Canvas canvas, Rect area) {
-    if (area.isEmpty || bands.isEmpty) return;
-    const steps = 120;
-    final silhouette = typed.Float32List((steps + 1) * 4);
-    final colors = typed.Int32List((steps + 1) * 2);
-    final glow = typed.Int32List(colors.length);
-    final paint = Paint();
-    void drawStrip() {
-      final strip = ui.Vertices.raw(
-        ui.VertexMode.triangleStrip,
-        silhouette,
-        colors: colors,
-      );
-      canvas.drawVertices(strip, BlendMode.dst, paint);
-      strip.dispose();
-    }
-
-    for (var layer = 6; layer >= 0; layer--) {
-      final depth = layer / 6;
-      final levels = _ridgeLevels(layer);
-      final base = .84 - .4 * depth;
-      final scale = .45 - .18 * depth;
-      final color = Color.lerp(palette.primary, palette.secondary, depth)!;
-      final far = Color.lerp(palette.secondary, palette.accent, depth)!;
-      final floor = Color.lerp(const Color(0xff090d19), color, .035)!;
-      for (var i = 0; i <= steps; i++) {
-        final u = i / steps;
-        final x = u * (levels.length - 1);
-        final j = x.floor();
-        final f = x - j;
-        final prev = levels[math.max(0, j - 1)];
-        final next = levels[math.min(levels.length - 1, j + 1)];
-        final energy =
-            .5 * (1 - f) * (1 - f) * prev +
-            (.5 + f - f * f) * levels[j] +
-            .5 * f * f * next;
-        final envelope = math.sin(math.pi * u);
-        final slope = .075 * math.sin(math.pi * (2.7 * u - 1.45 * depth));
-        final y = area.height * (base - envelope * (scale * energy + slope));
-        final ink = Color.lerp(color, far, u)!;
-        silhouette[i * 4] = silhouette[i * 4 + 2] = area.width * u;
-        silhouette[i * 4 + 1] = y;
-        silhouette[i * 4 + 3] = area.bottom;
-        colors[i * 2] = Color.lerp(
-          floor,
-          ink,
-          (.36 - .19 * depth) * envelope,
-        )!.toARGB32();
-        colors[i * 2 + 1] = floor.toARGB32();
-      }
-      drawStrip();
-      // Reuse the silhouette for a softly lit edge and a short falloff below it.
-      final width = layer == 0 ? 1.9 : 1.3 - .45 * depth;
-      for (var i = 0; i <= steps; i++) {
-        final u = i / steps;
-        final ink = Color.lerp(color, far, u)!;
-        final edge = layer == 0 ? Color.lerp(ink, Colors.white, .36)! : ink;
-        final fade = math.min(1.0, math.min(u, 1 - u) * 6) * (1 - .65 * depth);
-        final y = silhouette[i * 4 + 1];
-        silhouette[i * 4 + 1] = y - width / 2;
-        silhouette[i * 4 + 3] = y + width / 2;
-        colors[2 * i] = colors[2 * i + 1] = edge
-            .withValues(alpha: fade)
-            .toARGB32();
-        glow[2 * i] = edge.withValues(alpha: fade * .25).toARGB32();
-        glow[2 * i + 1] = edge.withValues(alpha: 0).toARGB32();
-      }
-      drawStrip();
-      for (var i = 0; i <= steps; i++) {
-        silhouette[i * 4 + 1] = silhouette[i * 4 + 3];
-        silhouette[i * 4 + 3] += area.height * .11;
-      }
-      colors.setAll(0, glow);
-      drawStrip();
-    }
-  }
-
   void _drawOrbit(Canvas canvas, Rect area) {
     final center = area.center;
     final maxRadius = math.min(area.width * .34, area.height * .43);
@@ -723,4 +654,117 @@ class SignalArtworkPainter extends CustomPainter {
       historyOffset != oldDelegate.historyOffset ||
       kick != oldDelegate.kick ||
       palette != oldDelegate.palette;
+}
+
+// Each column has six vertices, from the top of the rim down to the base.
+// Keep the geometry and gradients between frames. Only heights follow the FFT.
+class _ReliefMesh {
+  static const steps = 120;
+  static const layers = 7;
+  static const rows = 6;
+  static const columns = (steps + 1) * layers;
+  final points = typed.Float32List(columns * rows * 2);
+  final colors = typed.Int32List(columns * rows);
+  final indices = typed.Uint16List(layers * steps * (rows - 1) * 6);
+  final baseline = typed.Float32List(columns);
+  final amplitude = typed.Float32List(columns);
+  (Color, Color, Color)? _colors;
+  Size? _size;
+
+  _ReliefMesh() {
+    var cursor = 0;
+    for (var col = 0; col < columns; col++) {
+      if (col % (steps + 1) == steps) continue;
+      for (var row = 0; row < rows - 1; row++) {
+        final v = col * rows + row;
+        indices[cursor++] = v;
+        indices[cursor++] = v + rows;
+        indices[cursor++] = v + 1;
+        indices[cursor++] = v + 1;
+        indices[cursor++] = v + rows;
+        indices[cursor++] = v + rows + 1;
+      }
+    }
+  }
+
+  void prepare(Size size, SignalArtworkPalette palette) {
+    final key = (palette.primary, palette.secondary, palette.accent);
+    if (_colors == key && _size == size) return;
+    _colors = key;
+    _size = size;
+    for (var plan = 0; plan < layers; plan++) {
+      final layer = layers - 1 - plan;
+      final depth = layer / (layers - 1);
+      final color = Color.lerp(palette.primary, palette.secondary, depth)!;
+      final far = Color.lerp(palette.secondary, palette.accent, depth)!;
+      final floor = Color.lerp(const Color(0xff090d19), color, .035)!;
+      for (var i = 0; i <= steps; i++) {
+        final col = plan * (steps + 1) + i;
+        final u = i / steps;
+        final envelope = math.sin(math.pi * u);
+        final slope = .075 * math.sin(math.pi * (2.7 * u - 1.45 * depth));
+        baseline[col] = size.height * (.84 - .4 * depth - envelope * slope);
+        amplitude[col] = size.height * (.45 - .18 * depth) * envelope;
+        final ink = Color.lerp(color, far, u)!;
+        final edge = layer == 0 ? Color.lerp(ink, Colors.white, .36)! : ink;
+        final fade = math.min(1.0, math.min(u, 1 - u) * 6) * (1 - .65 * depth);
+        final body = Color.lerp(floor, ink, (.36 - .19 * depth) * envelope)!;
+        final k = col * rows;
+        for (var j = 0; j < rows; j++) {
+          points[2 * (k + j)] = size.width * u;
+        }
+        points[2 * (k + rows) - 1] = size.height;
+        colors[k] = edge.withValues(alpha: 0).toARGB32();
+        colors[k + 1] = colors[k + 2] = Color.lerp(
+          body,
+          edge,
+          fade,
+        )!.toARGB32();
+        colors[k + 3] = Color.lerp(body, edge, .24 * fade)!.toARGB32();
+        colors[k + 4] = body.toARGB32();
+        colors[k + 5] = floor.toARGB32();
+      }
+    }
+  }
+
+  void draw(
+    Canvas canvas,
+    Size size,
+    SignalArtworkPalette palette,
+    List<double> Function(int) levelsAt,
+  ) {
+    prepare(size, palette);
+    for (var plan = 0; plan < layers; plan++) {
+      final layer = layers - 1 - plan;
+      final levels = levelsAt(layer);
+      final half = layer == 0 ? .68 : .38 - .04 * layer;
+      for (var i = 0; i <= steps; i++) {
+        final x = i * (levels.length - 1) / steps;
+        final j = x.floor();
+        final f = x - j;
+        final prev = levels[math.max(0, j - 1)];
+        final next = levels[math.min(levels.length - 1, j + 1)];
+        final energy =
+            .5 * (1 - f) * (1 - f) * prev +
+            (.5 + f - f * f) * levels[j] +
+            .5 * f * f * next;
+        final col = plan * (steps + 1) + i;
+        final y = baseline[col] - amplitude[col] * energy;
+        final k = col * rows * 2;
+        points[k + 1] = y - half - .75;
+        points[k + 3] = y - half;
+        points[k + 5] = y + half;
+        points[k + 7] = y + half + .75;
+        points[k + 9] = y + size.height * .11;
+      }
+    }
+    final mesh = ui.Vertices.raw(
+      ui.VertexMode.triangles,
+      points,
+      colors: colors,
+      indices: indices,
+    );
+    canvas.drawVertices(mesh, BlendMode.dst, Paint());
+    mesh.dispose();
+  }
 }
