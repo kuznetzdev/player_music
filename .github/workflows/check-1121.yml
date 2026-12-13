@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gpu: [off, swangle]
+        gpu: [native, upgrade]
     runs-on: ubuntu-latest
     env:
       ANDROID_AVD_HOME: /tmp/volna-avd
@@ -26,18 +26,37 @@ jobs:
           sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64"
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_5
-      - name: Wait for release build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.gpu == 'native'
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        if: matrix.gpu == 'native'
+        with:
+          flutter-version: 3.47.9
+          channel: stable
+          cache: true
+      - name: Build native x86_64 test binary
+        if: matrix.gpu == 'native'
+        working-directory: cross_player
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build apk --release --target-platform android-x64
+          cp build/app/outputs/flutter-apk/app-release.apk ../app.apk
+      - name: Get signed builds
+        if: matrix.gpu == 'upgrade'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: kuznetzdev/player_music
         run: |
-          until [ "$(gh run view 49056859343 --json status --jq .status)" = completed ]; do sleep 45; done
           gh run download 49056859343 -n cross-player-android-v1.12.1
+          mv app-arm64-v8a-release.apk app.apk
+          gh run download 49048599703 -n cross-player-android-v1.11.0
       - name: Check playback with a generated tone
         run: |
           sudo apt-get install -y libpulse0 libxkbcommon-x11-0 libxcb-cursor0
           adb start-server
-          "$ANDROID_HOME/emulator/emulator" -avd phone -cores 4 -memory 4096 -no-window -no-snapshot -no-audio -gpu ${{ matrix.gpu }} -no-boot-anim &
+          "$ANDROID_HOME/emulator/emulator" -avd phone -cores 4 -memory 4096 -no-window -no-snapshot -no-audio -gpu swiftshader -no-boot-anim &
           sleep 5
           kill -0 $!
           timeout 90 adb wait-for-device
@@ -46,9 +65,14 @@ jobs:
           adb shell wm density 300
           adb shell input keyevent 82
           adb shell getprop ro.product.cpu.abilist
-          adb install app-arm64-v8a-release.apk
-          adb shell cmd package compile -m speed -f dev.kuznetz.volna.preview
-          adb shell am force-stop com.google.android.apps.nexuslauncher
+          if [ -f app-arm64-v8a-release.apk ]; then
+            adb install app-arm64-v8a-release.apk
+            adb shell monkey -p dev.kuznetz.volna.preview 1
+            sleep 18
+            timeout 22 adb exec-out screencap -p > old.png
+            adb shell am force-stop dev.kuznetz.volna.preview
+          fi
+          adb install -r app.apk
           python3 - <<'PY'
           import wave,math,struct
           with wave.open('Ocean.wav','wb') as f:
