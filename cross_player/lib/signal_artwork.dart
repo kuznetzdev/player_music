@@ -207,14 +207,15 @@ class _SignalArtworkState extends State<SignalArtwork>
     _lastElapsed = elapsed;
     final targets = _readSpectrum();
     final intensity = widget.intensity.clamp(0.0, 1.0);
+    final attack = 1 - math.exp(-dt * 18);
+    final release = 1 - math.exp(-dt * 5);
+    final decay = math.exp(-dt * 2.3);
     var moving = false;
     for (var i = 0; i < _bandCount; i++) {
       final target = targets[i] * intensity;
-      final coefficient = target > _bands[i]
-          ? 1 - math.exp(-dt * 24)
-          : 1 - math.exp(-dt * 6);
+      final coefficient = target > _bands[i] ? attack : release;
       _bands[i] += (target - _bands[i]) * coefficient;
-      _peaks[i] = math.max(_bands[i], _peaks[i] * math.exp(-dt * 2.3));
+      _peaks[i] = math.max(_bands[i], _peaks[i] * decay);
       if (_bands[i] > .003 || target > .003) moving = true;
       if (_peaks[i] > .003) moving = true;
     }

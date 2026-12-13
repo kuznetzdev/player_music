@@ -748,8 +748,13 @@ class PlayerController extends ChangeNotifier {
         _pollTimer != null &&
         _audioSpectrum.visible;
     if (_analyzing == enabled) return;
-    _audio.setSpectrumEnabled(enabled);
-    _analyzing = enabled;
+    try {
+      _audio.setSpectrumEnabled(enabled);
+      _analyzing = enabled;
+    } on Exception catch (error) {
+      // A failed visualizer must not stop audio or suppress track completion.
+      debugPrint('Не удалось переключить анализ спектра: ${error.runtimeType}');
+    }
   }
 
   void _schedulePoll() {
@@ -762,8 +767,9 @@ class PlayerController extends ChangeNotifier {
       _poll();
       if (!isPlaying) return;
       if (!fast || timer.tick % 5 == 0) _progress.value = position;
-      if (!fast && duration - position <= const Duration(seconds: 1))
+      if (!fast && duration - position <= const Duration(seconds: 1)) {
         _schedulePoll();
+      }
     });
   }
 
