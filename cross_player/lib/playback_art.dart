@@ -79,8 +79,9 @@ class PlaybackArt extends StatelessWidget {
               : () => options.change(() => options.tint = options.tint.next),
           onVerticalDragEnd: full
               ? (event) {
-                  if ((event.primaryVelocity ?? 0) > 180)
+                  if ((event.primaryVelocity ?? 0) > 180) {
                     Navigator.pop(context);
+                  }
                 }
               : null,
           behavior: HitTestBehavior.opaque,
