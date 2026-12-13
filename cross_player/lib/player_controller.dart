@@ -145,6 +145,20 @@ class PlayerController extends ChangeNotifier {
   Track? get currentTrack => currentIndex >= 0 && currentIndex < _tracks.length
       ? _tracks[currentIndex]
       : null;
+  ({String path, String? title, String? artist})? _tags;
+  ({String? title, String? artist}) get trackTags {
+    final tags = _tags;
+    if (tags == null || tags.path != currentTrack?.path)
+      return (title: null, artist: null);
+    return (title: tags.title, artist: tags.artist);
+  }
+
+  void setTrackTags(String path, {String? title, String? artist}) {
+    if (currentTrack?.path != path) return;
+    _tags = (path: path, title: title, artist: artist);
+    _notify();
+  }
+
   RepeatMode get repeatMode => _repeatMode;
   bool get shuffleEnabled => _shuffleEnabled;
   double get volume => _volume;

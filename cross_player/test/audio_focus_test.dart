@@ -33,6 +33,11 @@ void main() {
     addTearDown(player.dispose);
     final handler = SoLoudAudioHandler(player, session);
     await player.restoreLibrary();
+    player.setTrackTags('/test', title: 'A full track title', artist: 'Chris');
+    expect(handler.mediaItem.value?.title, 'A full track title');
+    expect(handler.mediaItem.value?.artist, 'Chris');
+    player.setTrackTags('/old', title: 'Late metadata');
+    expect(handler.mediaItem.value?.title, 'A full track title');
     await player.resume();
     Future<void> focus(bool begin, AudioInterruptionType type) async {
       session.events.add(AudioInterruptionEvent(begin, type));

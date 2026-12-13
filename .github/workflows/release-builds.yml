@@ -169,6 +169,11 @@ jobs:
             Remove-Item -LiteralPath $keystorePath -Force -ErrorAction Stop
           }
 
+      - name: Release Gradle cache locks before archival
+        if: always() && steps.android-signing.outcome == 'success'
+        working-directory: cross_player/android
+        run: .\gradlew.bat --stop
+
       - name: Check Android native audio library
         shell: pwsh
         run: |

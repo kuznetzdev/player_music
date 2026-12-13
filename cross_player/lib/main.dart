@@ -14,6 +14,7 @@ import 'collections.dart';
 import 'palette_button.dart';
 import 'playback_art.dart';
 import 'track_metadata.dart';
+import 'flowing_title.dart';
 import 'view_options.dart';
 import 'audio_service_handler.dart';
 import 'palette_preferences.dart';
@@ -322,6 +323,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _metadata = TrackMetadata(artwork: _metadata.artwork);
     readTrackMetadata(path).then((value) async {
       if (!mounted || path != _metadataPath) return;
+      player.setTrackTags(path, title: value.title, artist: value.artist);
       if (value.artwork case final bytes? when _view.cover) {
         await precacheImage(
           ResizeImage(MemoryImage(bytes), width: 900),
@@ -1220,10 +1222,9 @@ class _PlayerScreenState extends State<PlayerScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+              FlowingTitle(
+                text: title,
+                playing: player.isPlaying && (wide || !_mini),
                 style: TextStyle(
                   color: _colors.onSurface,
                   fontSize: wide ? 32 : 26,

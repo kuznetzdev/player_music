@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 import 'player_controller.dart';
 
@@ -23,6 +24,7 @@ class SoLoudAudioHandler extends BaseAudioHandler
   final AudioSession _session;
   String? _activeMediaId;
   Duration? _activeDuration;
+  ({String? title, String? artist})? _activeTags;
   int _queueRevision = -1;
   PlaybackState? _lastPlaybackState;
   DateTime? _lastPositionUpdate;
@@ -147,7 +149,11 @@ class SoLoudAudioHandler extends BaseAudioHandler
     final currentId = track == null || _stopped || completed
         ? null
         : 'volna-${_player.libraryRevision}-${_player.currentIndex}';
-    if (currentId != _activeMediaId || _activeDuration != _player.duration) {
+    final tags = _player.trackTags;
+    if (currentId != _activeMediaId ||
+        _activeDuration != _player.duration ||
+        tags != _activeTags) {
+      _activeTags = tags;
       _activeMediaId = currentId;
       _activeDuration = _player.duration;
       mediaItem.add(
@@ -155,8 +161,8 @@ class SoLoudAudioHandler extends BaseAudioHandler
             ? null
             : MediaItem(
                 id: currentId,
-                title: track.name,
-                artist: 'Волна',
+                title: tags.title ?? p.basenameWithoutExtension(track.name),
+                artist: tags.artist ?? 'Волна',
                 duration: _player.duration,
               ),
       );
