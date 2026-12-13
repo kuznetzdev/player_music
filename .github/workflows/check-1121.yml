@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [33, 35]
+        gpu: [off, swangle]
     runs-on: ubuntu-latest
     env:
       ANDROID_AVD_HOME: /tmp/volna-avd
@@ -23,9 +23,9 @@ jobs:
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          sdkmanager "platform-tools" "emulator" "system-images;android-${{ matrix.api }};google_apis;x86_64"
+          sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64"
           mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd -n phone -k "system-images;android-${{ matrix.api }};google_apis;x86_64" -d pixel_5
+          echo no | avdmanager create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_5
       - name: Wait for release build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,7 +37,7 @@ jobs:
         run: |
           sudo apt-get install -y libpulse0 libxkbcommon-x11-0 libxcb-cursor0
           adb start-server
-          "$ANDROID_HOME/emulator/emulator" -avd phone -cores 4 -memory 4096 -no-window -no-snapshot -no-audio -gpu swiftshader -no-boot-anim &
+          "$ANDROID_HOME/emulator/emulator" -avd phone -cores 4 -memory 4096 -no-window -no-snapshot -no-audio -gpu ${{ matrix.gpu }} -no-boot-anim &
           sleep 5
           kill -0 $!
           timeout 90 adb wait-for-device
@@ -62,8 +62,10 @@ jobs:
           sleep 12
           adb logcat -v brief > android.log &
           adb exec-out screencap -p > boot.png
-          adb shell monkey -p dev.kuznetz.volna.preview 1
-          sleep 24
+          adb shell am start -n dev.kuznetz.volna.preview/com.example.cross_player.MainActivity
+          sleep 6
+          timeout 12 adb exec-out screencap -p > early.png || true
+          sleep 10
           python3 - <<'PY'
           import re,subprocess,time,xml.etree.ElementTree as ET
           def adb(*args):
@@ -92,7 +94,7 @@ jobs:
           def shot(name):
               time.sleep(3)
               for retry in range(3):
-                  capture=subprocess.run(['adb','exec-out','screencap','-p'],stdout=subprocess.PIPE,timeout=25)
+                  capture=subprocess.run(['adb','exec-out','screencap','-p'],stdout=subprocess.PIPE,timeout=45)
                   if capture.stdout.startswith(bytes.fromhex('89504e47')):
                       with open(name+'.png','wb') as f: f.write(capture.stdout)
                       return
@@ -163,6 +165,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: emulator-${{ matrix.api }}
+          name: emulator-${{ matrix.gpu }}
           path: '*.png'
           retention-days: 1
