@@ -1,6 +1,7 @@
 package com.example.cross_player
 
 import android.net.Uri
+import android.media.MediaMetadataRetriever
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -48,6 +49,26 @@ class MainActivity : AudioServiceActivity() {
                         result.error("update_install_failed", "Unable to validate the Android update", null)
                     }
                 }
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METADATA_CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method != "read") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val path = call.argument<String>("path")
+            if (path.isNullOrBlank()) {
+                result.error("invalid_argument", "path is required", null)
+                return@setMethodCallHandler
+            }
+            io.execute {
+                val metadata = try {
+                    readMetadata(path)
+                } catch (error: Exception) {
+                    Log.w(TAG, "Unable to read track metadata", error)
+                    emptyMap<String, Any>()
+                }
+                main.post { result.success(metadata) }
             }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
@@ -150,6 +171,35 @@ class MainActivity : AudioServiceActivity() {
     override fun onDestroy() {
         io.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun readMetadata(path: String): Map<String, Any> {
+        val retriever = MediaMetadataRetriever()
+        try {
+            if (path.startsWith("content://")) {
+                retriever.setDataSource(this, Uri.parse(path))
+            } else {
+                require(File(path).isAbsolute) { "An absolute file path is required" }
+                retriever.setDataSource(path)
+            }
+            val result = mutableMapOf<String, Any>()
+            fun addText(name: String, key: Int) {
+                val value = retriever.extractMetadata(key)?.trim()
+                if (!value.isNullOrEmpty()) result[name] = value.take(MAX_METADATA_TEXT_LENGTH)
+            }
+            addText("title", MediaMetadataRetriever.METADATA_KEY_TITLE)
+            addText("artist", MediaMetadataRetriever.METADATA_KEY_ARTIST)
+            addText("album", MediaMetadataRetriever.METADATA_KEY_ALBUM)
+            try {
+                val artwork = retriever.embeddedPicture
+                if (artwork != null && artwork.size <= MAX_ARTWORK_BYTES) result["artwork"] = artwork
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Unable to read embedded artwork", error)
+            }
+            return result
+        } finally {
+            retriever.release()
+        }
     }
 
     private fun listFolder(treeUri: Uri): List<Map<String, String>> {
@@ -319,6 +369,9 @@ class MainActivity : AudioServiceActivity() {
     companion object {
         private const val PICK_FOLDER = 47821
         private const val PICK_FILES = 47822
+        private const val MAX_ARTWORK_BYTES = 5 * 1024 * 1024
+        private const val MAX_METADATA_TEXT_LENGTH = 4096
+        private const val METADATA_CHANNEL = "dev.kuznetz.volna/metadata"
         private const val CHANNEL = "dev.kuznetz.volna/media"
         private const val UPDATE_CHANNEL = "volna/update_install"
         private const val TAG = "VolnaMedia"

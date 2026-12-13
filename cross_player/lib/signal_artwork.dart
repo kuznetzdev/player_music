@@ -306,10 +306,14 @@ class SignalArtworkPainter extends CustomPainter {
     canvas.drawRect(
       rect,
       Paint()
-        ..shader = const LinearGradient(
+        ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xff111827), Color(0xff090d19), Color(0xff171322)],
+          colors: [
+            Color.lerp(const Color(0xff101623), palette.primary, .09)!,
+            const Color(0xff090d19),
+            Color.lerp(const Color(0xff171322), palette.secondary, .12)!,
+          ],
         ).createShader(rect),
     );
     final low = bands.take(6).fold<double>(0, math.max) * .3;
@@ -355,12 +359,12 @@ class SignalArtworkPainter extends CustomPainter {
     final radius = math.min(pitch * .31, area.height * .025);
     final floor = area.top + area.height * .79;
     final range = area.height * .68;
-    final gradient = const LinearGradient(
+    final gradient = LinearGradient(
       colors: [
-        Color(0xff65ffda),
-        Color(0xff60cfff),
-        Color(0xffa99aff),
-        Color(0xffffa7ce),
+        palette.primary,
+        Color.lerp(palette.primary, palette.secondary, .5)!,
+        palette.secondary,
+        palette.accent,
       ],
     ).createShader(area);
     final bars = Paint()..shader = gradient;
@@ -415,24 +419,32 @@ class SignalArtworkPainter extends CustomPainter {
   }
 
   // Color encodes level only. The same note keeps its brightness as it ages.
-  static final _heat = typed.Int32List.fromList(
-    List.generate(256, (index) {
-      const stops = [
-        Color(0xff090d19),
-        Color(0xff222557),
-        Color(0xff5744b1),
-        Color(0xffce579e),
-        Color(0xffff9960),
-        Color(0xfffff2b4),
+  static final _heatCache = <(Color, Color, Color), typed.Int32List>{};
+
+  typed.Int32List get _heat {
+    final key = (palette.primary, palette.secondary, palette.accent);
+    if (!_heatCache.containsKey(key)) _heatCache.clear();
+    return _heatCache.putIfAbsent(key, () {
+      final stops = [
+        const Color(0xff090d19),
+        Color.lerp(const Color(0xff090d19), palette.secondary, .35)!,
+        palette.secondary,
+        palette.primary,
+        palette.accent,
+        const Color(0xfffff7e6),
       ];
-      final t = index * (stops.length - 1) / 255;
-      return Color.lerp(
-        stops[t.floor()],
-        stops[t.ceil()],
-        t - t.floor(),
-      )!.toARGB32();
-    }),
-  );
+      return typed.Int32List.fromList(
+        List.generate(256, (index) {
+          final t = index * (stops.length - 1) / 255;
+          return Color.lerp(
+            stops[t.floor()],
+            stops[t.ceil()],
+            t - t.floor(),
+          )!.toARGB32();
+        }),
+      );
+    });
+  }
 
   void _drawWaterfall(Canvas canvas, Rect area) {
     if (area.isEmpty || bands.length < 2) return;
@@ -445,10 +457,11 @@ class SignalArtworkPainter extends CustomPainter {
     final positions = typed.Float32List(length * 2);
     final colors = typed.Int32List(length);
     var vertex = 0;
+    final heat = _heat;
     void put(double x, int band, List<double> frame) {
       positions[2 * vertex] = x;
       positions[2 * vertex + 1] = area.bottom - band * dy;
-      colors[vertex++] = _heat[(frame[band].clamp(0.0, 1.0) * 255).round()];
+      colors[vertex++] = heat[(frame[band].clamp(0.0, 1.0) * 255).round()];
     }
 
     for (var i = 0; i < frames.length; i++) {

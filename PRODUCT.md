@@ -29,3 +29,5 @@ Flutter для Android и Windows. Существующее Android-прилож
 Flutter-плеер: `cross_player/lib/main.dart` (интерфейс), `cross_player/lib/player_controller.dart` (очередь, управление и передача аудиоданных в интерфейс), `cross_player/lib/audio_output.dart` (воспроизведение, анализ спектра и эквалайзер), `cross_player/lib/signal_artwork.dart` (визуализация), `cross_player/lib/media_files.dart` (импорт папок). Для папок Android читает документы через Storage Access Framework и копирует выбранный трек в кэш перед воспроизведением.
 
 Медиасессия Android: `cross_player/lib/audio_service_handler.dart` передаёт сведения о треке и принимает системные команды. Service и receiver объявлены в `cross_player/android/app/src/main/AndroidManifest.xml`.
+
+[Сценарии и проверка версии 1.12](docs/superpowers/plans/2026-12-13-volna.md)

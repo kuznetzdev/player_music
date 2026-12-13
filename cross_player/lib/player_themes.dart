@@ -4,6 +4,13 @@ enum PlayerPalette {
   neon('Неон'),
   plum('Слива'),
   porcelain('Фарфор'),
+  ocean('Океан'),
+  forest('Лес'),
+  ember('Угли'),
+  mist('Туман'),
+  sand('Песок'),
+  blossom('Цветение'),
+  frost('Инеи'),
   system('Как в системе');
 
   const PlayerPalette(this.label);
@@ -14,6 +21,13 @@ enum PlayerPalette {
     neon || system => _neon,
     plum => _plum,
     porcelain => _porcelain,
+    ocean => _ocean,
+    forest => _forest,
+    ember => _ember,
+    mist => _mist,
+    sand => _sand,
+    blossom => _blossom,
+    frost => _frost,
   };
 }
 
@@ -95,3 +109,17 @@ ThemeData _theme(Color background, ColorScheme colors) => ThemeData(
     waitDuration: Duration(milliseconds: 450),
   ),
 );
+
+// Seeded schemes keep foreground and container contrast consistent.
+ThemeData _seeded(Color seed, Brightness brightness) {
+  final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+  return _theme(scheme.surface, scheme);
+}
+
+final _ocean = _seeded(const Color(0xff69b9ee), Brightness.dark);
+final _forest = _seeded(const Color(0xff8fcf9d), Brightness.dark);
+final _ember = _seeded(const Color(0xffff9c77), Brightness.dark);
+final _mist = _seeded(const Color(0xff637eaf), Brightness.light);
+final _sand = _seeded(const Color(0xffa7793d), Brightness.light);
+final _blossom = _seeded(const Color(0xffb65d85), Brightness.light);
+final _frost = _seeded(const Color(0xff3b8885), Brightness.light);

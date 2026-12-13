@@ -1,0 +1,158 @@
+import 'package:flutter/material.dart';
+
+import 'player_controller.dart';
+import 'signal_artwork.dart';
+import 'track_metadata.dart';
+import 'view_options.dart';
+
+class PlaybackArt extends StatelessWidget {
+  const PlaybackArt({
+    super.key,
+    required this.player,
+    required this.options,
+    required this.metadata,
+    this.settings,
+  });
+  final PlayerController player;
+  final ViewOptions options;
+  final TrackMetadata metadata;
+  final VoidCallback? settings;
+
+  void _swipe(DragEndDetails event) {
+    final velocity = event.primaryVelocity ?? 0;
+    if (velocity < -180 && player.hasNext) player.next();
+    if (velocity > 180 && player.hasPrevious) player.previous();
+  }
+
+  Future<void> _expand(BuildContext context) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (context) => Scaffold(
+          backgroundColor: Colors.black,
+          body: ListenableBuilder(
+            listenable: player,
+            builder: (context, _) => PlaybackArt(
+              player: player,
+              options: options,
+              metadata: const TrackMetadata(),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final full = settings == null;
+    final art = metadata.artwork;
+    final colors = Theme.of(context).colorScheme;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    Widget signal() => SignalArtwork(
+      playing: player.isPlaying,
+      spectrum: player.audioSpectrum,
+      trackKey: player.currentTrack?.path,
+      shape: options.shape,
+      intensity: options.motion ? options.intensity : 0,
+    );
+    Widget control(String label, IconData icon, VoidCallback action) =>
+        IconButton.filledTonal(
+          tooltip: label,
+          style: IconButton.styleFrom(
+            backgroundColor: colors.surface.withValues(alpha: .87),
+            foregroundColor: colors.onSurface,
+            minimumSize: const Size.square(48),
+          ),
+          onPressed: action,
+          icon: Icon(icon, size: 21),
+        );
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragEnd: _swipe,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          AnimatedSwitcher(
+            duration: reduced
+                ? Duration.zero
+                : const Duration(milliseconds: 260),
+            layoutBuilder: (current, old) =>
+                Stack(fit: StackFit.expand, children: [...old, ?current]),
+            child: !full && options.cover && art != null
+                ? ColoredBox(
+                    key: ValueKey(player.currentTrack?.path),
+                    color: colors.surfaceContainerLow,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Opacity(
+                          opacity: .22,
+                          child: Image.memory(
+                            art,
+                            fit: BoxFit.cover,
+                            cacheWidth: 24,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          ),
+                        ),
+                        Image.memory(
+                          art,
+                          fit: BoxFit.contain,
+                          cacheWidth: 900,
+                          errorBuilder: (_, _, _) => signal(),
+                        ),
+                      ],
+                    ),
+                  )
+                : signal(),
+          ),
+          if (full)
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Stack(
+                  children: [
+                    Align(
+                      alignment: Alignment.topRight,
+                      child: control(
+                        'Закрыть',
+                        Icons.fullscreen_exit_rounded,
+                        () => Navigator.pop(context),
+                      ),
+                    ),
+                    if (player.currentTrack != null)
+                      Align(
+                        alignment: Alignment.bottomCenter,
+                        child: control(
+                          player.isPlaying ? 'Пауза' : 'Воспроизвести',
+                          player.isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          player.togglePlayback,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            )
+          else ...[
+            Positioned(
+              left: 10,
+              bottom: 10,
+              child: control(
+                'На весь экран',
+                Icons.fullscreen_rounded,
+                () => _expand(context),
+              ),
+            ),
+            Positioned(
+              right: 10,
+              bottom: 10,
+              child: control('Визуализация', Icons.tune_rounded, settings!),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

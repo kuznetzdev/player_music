@@ -36,6 +36,7 @@ class PlayerController extends ChangeNotifier {
   final List<Track> _individual = [];
   bool libraryBusy = false;
   int libraryRevision = 0;
+  int queueRevision = 0;
   final Map<String, List<int>> _folderIndices = {};
   List<int> _individualIndices = const [];
   List<String> get libraryFolders => List.unmodifiable(_folders.keys);
@@ -58,6 +59,49 @@ class PlayerController extends ChangeNotifier {
   Future<void>? _initializing;
   Timer? _pollTimer;
   Timer? _positionTimer;
+  Timer? _sessionTimer;
+  Timer? _sessionDebounce;
+  Future<void> _sessionWrites = Future.value();
+  int _scanRevision = 0;
+  Timer? _sleepTimer;
+  DateTime? sleepUntil;
+  final List<String> _history = [];
+  List<String> get history => List.unmodifiable(_history);
+  List<String>? _collection;
+  List<int> _cachedQueueIndices = const [];
+  int _cachedQueueRevision = -1;
+  Map<int, int> _queuePositions = const {};
+  List<int> get queueIndices {
+    if (_cachedQueueRevision != queueRevision) {
+      final collection = _collection;
+      if (collection == null) {
+        _cachedQueueIndices = List.unmodifiable(
+          List.generate(_tracks.length, (index) => index),
+        );
+      } else {
+        final positions = {
+          for (final (i, track) in _tracks.indexed) _pathKey(track.path): i,
+        };
+        _cachedQueueIndices = List.unmodifiable([
+          for (final path in collection)
+            if (positions[_pathKey(path)] case final int index) index,
+        ]);
+      }
+      _queuePositions = {
+        for (final (position, index) in _cachedQueueIndices.indexed)
+          index: position,
+      };
+      _cachedQueueRevision = queueRevision;
+    }
+    return _cachedQueueIndices;
+  }
+
+  bool get customQueue => _collection != null;
+  int? queuePosition(int libraryIndex) {
+    return queueIndices.isEmpty ? null : _queuePositions[libraryIndex];
+  }
+
+  Duration? _restoredPosition;
   int _playbackRevision = 0;
   int _selectionRevision = 0;
   int? _requestedTrackIndex;
@@ -110,6 +154,7 @@ class PlayerController extends ChangeNotifier {
     final folder = await pickMusicFolderPath();
     if (_disposed || folder == null) return;
     final items = await listMusicFolder(folder);
+    _scanRevision++;
     _folders[folder] = [
       for (final item in items) Track(name: item.name, path: item.path),
     ];
@@ -123,53 +168,71 @@ class PlayerController extends ChangeNotifier {
     final storage = libraryStorage;
     if (storage == null) return;
     final data = await storage.load();
+    final session = await storage.loadSession();
     _individual
       ..clear()
       ..addAll([
         for (final item in data.files) Track(name: item.name, path: item.path),
       ]);
     _folders.clear();
-    var failed = false;
     for (final folder in data.folders) {
-      try {
-        final items = await listMusicFolder(folder);
-        _folders[folder] = [
-          for (final item in items) Track(name: item.name, path: item.path),
-        ];
-      } catch (_) {
-        _folders[folder] = [];
-        failed = true;
-      }
+      _folders[folder] = [
+        for (final item in data.folderCache[folder] ?? const [])
+          Track(name: item.name, path: item.path),
+      ];
     }
+    _volume = session.volume;
+    _equalizerGains = List.of(session.equalizer);
+    _history
+      ..clear()
+      ..addAll(session.history);
     await _rebuildLibrary();
-    if (currentIndex < 0 && _tracks.isNotEmpty) currentIndex = 0;
-    if (failed) {
-      error =
-          'Некоторые папки недоступны. Проверьте доступ и обновите библиотеку.';
+    final selected = session.currentPath == null
+        ? -1
+        : _tracks.indexWhere(
+            (track) => _pathKey(track.path) == _pathKey(session.currentPath!),
+          );
+    currentIndex = selected >= 0 ? selected : (_tracks.isNotEmpty ? 0 : -1);
+    if (selected >= 0) {
+      position = Duration(milliseconds: session.positionMs);
+      duration = Duration(milliseconds: session.durationMs);
+      _restoredPosition = position;
     }
+    _notify();
+    if (data.folders.isNotEmpty) unawaited(rescanLibrary());
   });
 
-  Future<void> rescanLibrary() => _libraryOperation(() async {
+  Future<void> rescanLibrary() async {
+    final revision = ++_scanRevision;
+    final folders = _folders.keys.toList();
+    final results = <String, List<Track>>{};
     var failed = false;
-    for (final folder in _folders.keys.toList()) {
+    for (final folder in folders) {
       try {
         final items = await listMusicFolder(folder);
-        _folders[folder] = [
+        results[folder] = [
           for (final item in items) Track(name: item.name, path: item.path),
         ];
       } catch (_) {
         failed = true;
       }
     }
-    await _rebuildLibrary();
-    if (failed) {
-      error =
-          'Некоторые папки недоступны. Проверьте доступ и обновите библиотеку.';
-    }
-  });
+    await _libraryOperation(() async {
+      if (revision != _scanRevision) return;
+      for (final entry in results.entries) {
+        if (_folders.containsKey(entry.key)) _folders[entry.key] = entry.value;
+      }
+      await _rebuildLibrary();
+      await _saveLibrary();
+      if (failed) {
+        error = 'Некоторые папки недоступны. Проверьте доступ и обновите библиотеку.';
+      }
+    });
+  }
 
   Future<void> removeFolder(String path) => _libraryOperation(() async {
     if (!_folders.containsKey(path)) return;
+    _scanRevision++;
     _folders.remove(path);
     await _rebuildLibrary();
     await _saveLibrary();
@@ -202,6 +265,13 @@ class PlayerController extends ChangeNotifier {
       await libraryStorage?.save(
         LibraryData(
           folders: _folders.keys.toList(),
+          folderCache: {
+            for (final entry in _folders.entries)
+              entry.key: [
+                for (final track in entry.value)
+                  (name: track.name, path: track.path),
+              ],
+          },
           files: [
             for (final track in _individual)
               (name: track.name, path: track.path),
@@ -211,6 +281,84 @@ class PlayerController extends ChangeNotifier {
     } catch (exception, stack) {
       debugPrint('Не удалось сохранить библиотеку: $exception\n$stack');
       error = 'Не удалось сохранить библиотеку.';
+    }
+  }
+
+  Future<void> saveSession() {
+    _sessionDebounce?.cancel();
+    final storage = libraryStorage;
+    if (storage == null) return Future.value();
+    final snapshot = SessionData(
+      currentPath: currentTrack?.path,
+      positionMs: position.inMilliseconds,
+      durationMs: duration.inMilliseconds,
+      volume: _volume,
+      equalizer: List.of(_equalizerGains),
+      history: List.of(_history),
+    );
+    _sessionWrites = _sessionWrites.then((_) async {
+      try {
+        await storage.saveSession(snapshot);
+      } catch (exception, stack) {
+        debugPrint('Не удалось сохранить сеанс: $exception\n$stack');
+        error = 'Не удалось сохранить сеанс.';
+        _notify();
+      }
+    });
+    return _sessionWrites;
+  }
+
+  void setSleepTimer(Duration? value) {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    sleepUntil = null;
+    if (value != null && value > Duration.zero) {
+      sleepUntil = DateTime.now().add(value);
+      _sleepTimer = Timer(value, () {
+        sleepUntil = null;
+        _notify();
+        unawaited(pause());
+      });
+    }
+    _notify();
+  }
+
+  void setQueue(List<String> paths) {
+    final allowed = _tracks.map((track) => _pathKey(track.path)).toSet();
+    final seen = <String>{};
+    queueRevision++;
+    _collection = [
+      for (final path in paths)
+        if (allowed.contains(_pathKey(path)) && seen.add(_pathKey(path))) path,
+    ];
+    _resetShuffle();
+    _notify();
+  }
+
+  void clearCollection() {
+    _collection = null;
+    queueRevision++;
+    _resetShuffle();
+    _notify();
+  }
+
+  Future<void> playCollection(List<String> paths, {int start = 0}) async {
+    setQueue(paths);
+    final queue = queueIndices;
+    if (start >= 0 && start < queue.length) await playTrack(queue[start]);
+  }
+
+  void _resetShuffle() {
+    _shuffleOrder.clear();
+    if (_shuffleEnabled) {
+      final remaining =
+          queueIndices.where((index) => index != currentIndex).toList()
+            ..shuffle(math.Random());
+      if (queueIndices.contains(currentIndex)) _shuffleOrder.add(currentIndex);
+      _shuffleOrder.addAll(remaining);
+      _shuffleCursor = queueIndices.contains(currentIndex) ? 0 : -1;
+    } else {
+      _shuffleCursor = -1;
     }
   }
 
@@ -243,6 +391,7 @@ class PlayerController extends ChangeNotifier {
       ..clear()
       ..addAll(next);
     libraryRevision++;
+    queueRevision++;
     final positions = {
       for (final (i, track) in next.indexed) _pathKey(track.path): i,
     };
@@ -258,16 +407,11 @@ class PlayerController extends ChangeNotifier {
         ? 0
         : nextIndex;
     if (_requestedTrackIndex != null) _requestedTrackIndex = null;
-    if (_shuffleEnabled) {
-      _shuffleOrder.clear();
-      if (currentIndex >= 0) _shuffleOrder.add(currentIndex);
-      final remaining = [
-        for (var i = 0; i < _tracks.length; i++)
-          if (i != currentIndex) i,
-      ]..shuffle(math.Random());
-      _shuffleOrder.addAll(remaining);
-      _shuffleCursor = currentIndex >= 0 ? 0 : -1;
+    if (_collection != null) {
+      final present = _tracks.map((track) => _pathKey(track.path)).toSet();
+      _collection!.removeWhere((path) => !present.contains(_pathKey(path)));
     }
+    _resetShuffle();
     _notify();
   }
 
@@ -318,18 +462,7 @@ class PlayerController extends ChangeNotifier {
 
   void toggleShuffle() {
     _shuffleEnabled = !_shuffleEnabled;
-    _shuffleOrder.clear();
-    if (_shuffleEnabled && _tracks.isNotEmpty) {
-      if (currentIndex >= 0) _shuffleOrder.add(currentIndex);
-      final remaining = [
-        for (var index = 0; index < _tracks.length; index++)
-          if (index != currentIndex) index,
-      ]..shuffle(math.Random());
-      _shuffleOrder.addAll(remaining);
-      _shuffleCursor = currentIndex >= 0 ? 0 : -1;
-    } else {
-      _shuffleCursor = -1;
-    }
+    _resetShuffle();
     _notify();
   }
 
@@ -338,6 +471,7 @@ class PlayerController extends ChangeNotifier {
       throw ArgumentError.value(volume, 'volume', 'Must be finite.');
     }
     _volume = volume.clamp(0.0, 1.0).toDouble();
+    _scheduleSessionSave();
     _notify();
     if (_initializing != null) {
       unawaited(_run(() async => _audio.setVolume(_volume)));
@@ -354,6 +488,7 @@ class PlayerController extends ChangeNotifier {
       );
     }
     _equalizerGains = [for (final gain in gains) gain.clamp(-8, 8).toDouble()];
+    _scheduleSessionSave();
     _notify();
     if (_initializing != null) {
       unawaited(_run(() async => _audio.setEqualizerGains(_equalizerGains)));
@@ -375,7 +510,11 @@ class PlayerController extends ChangeNotifier {
     });
   }
 
-  Future<void> _playTrack(int index, {int? selectionRevision}) async {
+  Future<void> _playTrack(
+    int index, {
+    int? selectionRevision,
+    Duration? resumePosition,
+  }) async {
     if (index < 0 || index >= _tracks.length) return;
     final revision = selectionRevision ?? _selectionRevision;
     if (revision != _selectionRevision) return;
@@ -406,6 +545,18 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     currentIndex = index;
+    _restoredPosition = null;
+    if (resumePosition != null && resumePosition > Duration.zero) {
+      final target = resumePosition > newDuration
+          ? newDuration
+          : resumePosition;
+      await _audio.seek(target);
+      position = target;
+    }
+    _history.removeWhere((path) => _pathKey(path) == _pathKey(track.path));
+    _history.insert(0, track.path);
+    if (_history.length > 100) _history.removeRange(100, _history.length);
+    _scheduleSessionSave();
     if (_shuffleEnabled) {
       var cursor = _shuffleOrder.indexOf(index);
       if (_shuffleCursor < 0 || cursor < 0) {
@@ -418,7 +569,7 @@ class PlayerController extends ChangeNotifier {
       _shuffleCursor = cursor;
     }
     duration = newDuration;
-    position = Duration.zero;
+    if (resumePosition == null) position = Duration.zero;
     isPlaying = true;
     _startPolling();
     _notify();
@@ -430,7 +581,7 @@ class PlayerController extends ChangeNotifier {
       await _pausePlayback();
     } else if (!_audio.hasActiveVoice ||
         (duration > Duration.zero && position >= duration)) {
-      await _playTrack(currentIndex);
+      await _playTrack(currentIndex, resumePosition: _restoredPosition);
     } else {
       await _resumePlayback();
     }
@@ -449,6 +600,7 @@ class PlayerController extends ChangeNotifier {
     _stopPolling();
     _setAudioSpectrum(const []);
     _notify();
+    await saveSession();
     if (releaseFocus) await _releaseFocus();
   }
 
@@ -456,7 +608,7 @@ class PlayerController extends ChangeNotifier {
     if (currentTrack == null || isPlaying) return;
     if (!_audio.hasActiveVoice ||
         (duration > Duration.zero && position >= duration)) {
-      await _playTrack(currentIndex);
+      await _playTrack(currentIndex, resumePosition: _restoredPosition);
       return;
     }
     final activateFocus = requestAudioFocus;
@@ -483,6 +635,7 @@ class PlayerController extends ChangeNotifier {
       playbackCompleted = false;
       isPlaying = false;
       position = Duration.zero;
+      _restoredPosition = null;
       _stopPolling();
       _setAudioSpectrum(const []);
       _notify();
@@ -517,10 +670,13 @@ class PlayerController extends ChangeNotifier {
       }
       return null;
     }
-    final index = currentIndex + offset;
-    if (index >= 0 && index < _tracks.length) return index;
-    if (_repeatMode == RepeatMode.queue && _tracks.length > 1) {
-      return index % _tracks.length;
+    final queue = queueIndices;
+    final cursor = queuePosition(currentIndex);
+    if (cursor == null) return null;
+    final next = cursor + offset;
+    if (next >= 0 && next < queue.length) return queue[next];
+    if (_repeatMode == RepeatMode.queue && queue.isNotEmpty) {
+      return queue[(next % queue.length + queue.length) % queue.length];
     }
     return null;
   }
@@ -532,8 +688,13 @@ class PlayerController extends ChangeNotifier {
         : value > duration
         ? duration
         : value;
-    await _audio.seek(bounded);
+    if (_audio.hasActiveVoice) {
+      await _audio.seek(bounded);
+    } else {
+      _restoredPosition = bounded;
+    }
     position = bounded;
+    _scheduleSessionSave();
     _setAudioSpectrum(const []);
     _notify();
   });
@@ -544,6 +705,11 @@ class PlayerController extends ChangeNotifier {
       unawaited(_poll());
     });
     _positionTimer?.cancel();
+    _sessionTimer?.cancel();
+    _sessionTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(saveSession()),
+    );
     _positionTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
       if (isPlaying) _notify();
     });
@@ -554,6 +720,8 @@ class PlayerController extends ChangeNotifier {
     _pollTimer = null;
     _positionTimer?.cancel();
     _positionTimer = null;
+    _sessionTimer?.cancel();
+    _sessionTimer = null;
   }
 
   Future<void> _poll() async {
@@ -589,14 +757,9 @@ class PlayerController extends ChangeNotifier {
         currentTrack == null) {
       return;
     }
-    final nextIndex = switch (_repeatMode) {
-      RepeatMode.off => _neighbor(1),
-      RepeatMode.queue =>
-        _shuffleEnabled
-            ? _shuffleOrder[(_shuffleCursor + 1) % _shuffleOrder.length]
-            : (currentIndex + 1) % _tracks.length,
-      RepeatMode.one => currentIndex,
-    };
+    final nextIndex = _repeatMode == RepeatMode.one
+        ? currentIndex
+        : _neighbor(1);
     if (nextIndex != null) {
       await _playTrack(nextIndex);
     } else {
@@ -627,6 +790,15 @@ class PlayerController extends ChangeNotifier {
     });
     _pending = operation;
     return operation;
+  }
+
+  void _scheduleSessionSave() {
+    if (libraryStorage == null) return;
+    _sessionDebounce?.cancel();
+    _sessionDebounce = Timer(
+      const Duration(milliseconds: 500),
+      () => unawaited(saveSession()),
+    );
   }
 
   void _streamError(Object exception, StackTrace stack) {
@@ -661,6 +833,8 @@ class PlayerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _sleepTimer?.cancel();
+    _sessionDebounce?.cancel();
     _stopPolling();
     _setAudioSpectrum(const []);
     unawaited(

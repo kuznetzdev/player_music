@@ -17,7 +17,7 @@ void main() {
     await tester.tap(find.byTooltip('Мои папки'));
     await tester.pumpAndSettle();
     expect(find.text('Добавить папку').hitTestable(), findsOneWidget);
-    await tester.tap(find.text('Очередь · 0'));
+    await tester.tap(find.text('Треки · 0'));
     await tester.pumpAndSettle();
     expect(find.text('Добавить папку'), findsNothing);
   });

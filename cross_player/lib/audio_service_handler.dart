@@ -109,9 +109,10 @@ class SoLoudAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> skipToQueueItem(int index) async {
-    if (index >= 0 && index < _player.tracks.length) {
+    final indices = _player.queueIndices;
+    if (index >= 0 && index < indices.length) {
       _stopped = false;
-      await _player.playTrack(index);
+      await _player.playTrack(indices[index]);
     }
   }
 
@@ -124,16 +125,17 @@ class SoLoudAudioHandler extends BaseAudioHandler
     }
 
     final tracks = _player.tracks;
-    if (_queueRevision != _player.libraryRevision) {
+    final indices = _player.queueIndices;
+    if (_queueRevision != _player.queueRevision) {
       final items = <MediaItem>[
-        for (var index = 0; index < tracks.length; index++)
+        for (final index in indices)
           MediaItem(
             id: 'volna-${_player.libraryRevision}-$index',
             title: tracks[index].name,
             artist: 'Волна',
           ),
       ];
-      _queueRevision = _player.libraryRevision;
+      _queueRevision = _player.queueRevision;
       queue.add(items);
     }
 
@@ -182,7 +184,9 @@ class SoLoudAudioHandler extends BaseAudioHandler
       updatePosition: _player.position,
       bufferedPosition: _player.position,
       speed: 1,
-      queueIndex: currentId == null ? null : _player.currentIndex,
+      queueIndex: currentId == null
+          ? null
+          : _player.queuePosition(_player.currentIndex),
       repeatMode: switch (_player.repeatMode) {
         RepeatMode.off => AudioServiceRepeatMode.none,
         RepeatMode.queue => AudioServiceRepeatMode.all,

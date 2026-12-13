@@ -10,6 +10,11 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'app_updates.dart';
+import 'collections.dart';
+import 'palette_button.dart';
+import 'playback_art.dart';
+import 'track_metadata.dart';
+import 'view_options.dart';
 import 'audio_service_handler.dart';
 import 'palette_preferences.dart';
 import 'player_controller.dart';
@@ -96,6 +101,8 @@ class _UpdateBanner extends StatelessWidget {
                             ),
                             Text(
                               status,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(color: colors.onSurfaceVariant),
                             ),
                           ],
@@ -200,6 +207,20 @@ class WaveApp extends StatefulWidget {
 }
 
 class _WaveAppState extends State<WaveApp> {
+  final _options = ViewOptions();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.playerController != null) unawaited(_options.load());
+  }
+
+  @override
+  void dispose() {
+    _options.dispose();
+    super.dispose();
+  }
+
   late PlayerPalette _palette = widget.initialPalette;
 
   void _selectPalette(PlayerPalette palette) {
@@ -213,6 +234,16 @@ class _WaveAppState extends State<WaveApp> {
     final followsSystem = _palette == PlayerPalette.system;
     return MaterialApp(
       title: 'Волна',
+      builder: (context, child) => ListenableBuilder(
+        listenable: _options,
+        builder: (context, _) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            disableAnimations:
+                !_options.motion || MediaQuery.disableAnimationsOf(context),
+          ),
+          child: child!,
+        ),
+      ),
       debugShowCheckedModeBanner: false,
       theme: followsSystem ? PlayerPalette.porcelain.theme : _palette.theme,
       darkTheme: followsSystem ? PlayerPalette.neon.theme : null,
@@ -222,6 +253,7 @@ class _WaveAppState extends State<WaveApp> {
           ? Duration.zero
           : const Duration(milliseconds: 180),
       home: PlayerScreen(
+        options: _options,
         controller: widget.playerController,
         palette: _palette,
         onPaletteSelected: _selectPalette,
@@ -232,7 +264,9 @@ class _WaveAppState extends State<WaveApp> {
 }
 
 class PlayerScreen extends StatefulWidget {
+  final ViewOptions options;
   const PlayerScreen({
+    required this.options,
     super.key,
     required this.palette,
     required this.onPaletteSelected,
@@ -249,7 +283,102 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
+class _PlayerScreenState extends State<PlayerScreen>
+    with WidgetsBindingObserver {
+  final _collections = MusicCollections();
+  final _scroll = ScrollController();
+  bool _mini = false;
+  bool _ready = false;
+  String? _metadataPath;
+  TrackMetadata _metadata = const TrackMetadata();
+
+  Future<void> _loadCollections() async {
+    try {
+      await _collections.load();
+      if (mounted) setState(() => _ready = true);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Не удалось открыть подборки. Перезапустите плеер.'),
+          ),
+        );
+      }
+    }
+  }
+
+  void _trackChanged() {
+    final path = player.currentTrack?.path;
+    if (_metadataPath == path) return;
+    _metadataPath = path;
+    _metadata = const TrackMetadata();
+    if (path == null) return;
+    readTrackMetadata(path).then((value) {
+      if (mounted && path == _metadataPath) setState(() => _metadata = value);
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      unawaited(player.saveSession());
+    }
+  }
+
+  void _onScroll() {
+    final show = _scroll.offset > 295 && MediaQuery.sizeOf(context).width < 760;
+    if (show != _mini) setState(() => _mini = show);
+  }
+
+  Future<void> _favorite(Track track) async {
+    try {
+      await _collections.toggleFavorite(track.path);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось сохранить избранное')),
+        );
+      }
+    }
+  }
+
+  Future<void> _sleep() async {
+    final minutes = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+              child: Text(
+                'Таймер сна',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            for (final value in [15, 30, 45, 60, 90])
+              ListTile(
+                title: Text('$value мин'),
+                leading: const Icon(Icons.bedtime_outlined),
+                onTap: () => Navigator.pop(context, value),
+              ),
+            if (player.sleepUntil != null)
+              ListTile(
+                title: const Text('Отключить таймер'),
+                leading: const Icon(Icons.timer_off_outlined),
+                onTap: () => Navigator.pop(context, 0),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || minutes == null) return;
+    player.setSleepTimer(minutes == 0 ? null : Duration(minutes: minutes));
+  }
+
   late final PlayerController player;
   final _queueScroll = ScrollController();
   final _queueSearch = TextEditingController();
@@ -276,8 +405,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
-  SignalShape _signalShape = SignalShape.spectrum;
-  double _signalIntensity = .65;
+  ViewOptions get _view => widget.options;
   bool _signalSettingsOpen = false;
   AppUpdate? _availableUpdate;
   double? _updateProgress;
@@ -291,6 +419,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void initState() {
     super.initState();
     player = widget.controller ?? PlayerController();
+    WidgetsBinding.instance.addObserver(this);
+    _scroll.addListener(_onScroll);
+    player.addListener(_trackChanged);
+    _trackChanged();
+    if (widget.controller != null) {
+      unawaited(_loadCollections());
+    } else {
+      _ready = true;
+    }
     final load = widget.loadUpdate;
     if (load != null) unawaited(_loadUpdate(load));
   }
@@ -388,6 +525,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    player.removeListener(_trackChanged);
+    _scroll.dispose();
+    _collections.dispose();
     _queueScroll.dispose();
     _queueSearch.dispose();
     _queueSearchFocus.dispose();
@@ -451,6 +592,60 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _screen(bool shortcuts) => Scaffold(
+    bottomNavigationBar: !_mini
+        ? null
+        : ListenableBuilder(
+            listenable: player,
+            builder: (context, _) {
+              final track = player.currentTrack;
+              if (track == null) return const SizedBox.shrink();
+              return Material(
+                color: _colors.surfaceContainerHigh,
+                child: SafeArea(
+                  top: false,
+                  child: ListTile(
+                    onTap: () => _scroll.animateTo(
+                      0,
+                      duration: Duration(
+                        milliseconds: MediaQuery.disableAnimationsOf(context)
+                            ? 1
+                            : 250,
+                      ),
+                      curve: Curves.easeOut,
+                    ),
+                    leading: Icon(
+                      Icons.keyboard_arrow_up_rounded,
+                      color: _colors.primary,
+                    ),
+                    title: Text(
+                      _metadata.title ?? p.basenameWithoutExtension(track.name),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: player.isPlaying ? 'Пауза' : 'Воспроизвести',
+                          onPressed: player.togglePlayback,
+                          icon: Icon(
+                            player.isPlaying
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Следующий трек',
+                          onPressed: player.hasNext ? player.next : null,
+                          icon: const Icon(Icons.skip_next_rounded),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
     body: SafeArea(
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -465,6 +660,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1192),
               child: SingleChildScrollView(
+                controller: _scroll,
                 padding: EdgeInsets.fromLTRB(
                   wide ? 34 : 16,
                   wide ? 26 : 16,
@@ -518,7 +714,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       },
                     ),
                     ListenableBuilder(
-                      listenable: player,
+                      listenable: Listenable.merge([
+                        player,
+                        _collections,
+                        _view,
+                      ]),
                       builder: (context, _) {
                         final nowPlaying = _nowPlaying(
                           shortcuts: shortcuts,
@@ -676,7 +876,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         spacing: 8,
         runSpacing: 8,
         children: [
-          _paletteMenu(wide),
+          PaletteButton(
+            palette: widget.palette,
+            onSelected: widget.onPaletteSelected,
+          ),
           IconButton(
             tooltip: 'Мои папки',
             onPressed: () => _showLibrary(true),
@@ -729,52 +932,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ],
   );
 
-  Widget _paletteMenu(bool wide) {
-    final palette = widget.palette;
-    final radius = BorderRadius.circular(16);
-    return PopupMenuButton<PlayerPalette>(
-      tooltip: 'Тема: ${palette.label}',
-      initialValue: palette,
-      onSelected: widget.onPaletteSelected,
-      position: PopupMenuPosition.under,
-      offset: const Offset(0, 6),
-      popUpAnimationStyle: MediaQuery.disableAnimationsOf(context)
-          ? AnimationStyle.noAnimation
-          : null,
-      borderRadius: radius,
-      color: _colors.surface,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: radius,
-        side: BorderSide(color: _colors.outlineVariant),
-      ),
-      itemBuilder: (context) => [
-        for (final option in PlayerPalette.values)
-          CheckedPopupMenuItem(
-            value: option,
-            checked: option == palette,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _PaletteSwatch(
-                  colors: option == PlayerPalette.system
-                      ? PlayerPalette.porcelain.theme.colorScheme
-                      : option.theme.colorScheme,
-                ),
-                const SizedBox(width: 9),
-                Flexible(child: Text(option.label)),
-              ],
-            ),
-          ),
-      ],
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
-        padding: EdgeInsets.symmetric(horizontal: wide ? 12 : 6),
-        child: Icon(Icons.palette_outlined, color: _colors.onSurface),
-      ),
-    );
-  }
-
   Widget _error(String message) => MaterialBanner(
     content: Text(message),
     backgroundColor: _colors.surfaceContainerHigh,
@@ -793,10 +950,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final isPlaying = player.isPlaying;
     final finished =
         player.duration > Duration.zero && player.position >= player.duration;
+    final credits = [_metadata.artist, _metadata.album].nonNulls.join(' · ');
     final status = player.requestedTrackIndex != null
         ? 'Открывается выбранный трек'
         : track == null
         ? 'Добавьте музыку с устройства'
+        : credits.isNotEmpty
+        ? credits
         : isPlaying
         ? 'Воспроизводится'
         : finished
@@ -812,39 +972,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
             borderRadius: BorderRadius.circular(28),
             child: SizedBox(
               height: artworkHeight,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  SignalArtwork(
-                    playing: isPlaying,
-                    spectrum: player.audioSpectrum,
-                    trackKey: track?.path,
-                    shape: _signalShape,
-                    intensity: _signalIntensity,
-                  ),
-                  Positioned(
-                    bottom: 6,
-                    right: 8,
-                    child: Semantics(
-                      expanded: wide && _signalSettingsOpen,
-                      child: IconButton.filledTonal(
-                        tooltip: 'Визуализация',
-                        style: IconButton.styleFrom(
-                          backgroundColor: _colors.surface.withValues(
-                            alpha: .82,
-                          ),
-                          foregroundColor: _colors.onSurface,
-                        ),
-                        onPressed: () => _showSignalSettings(wide: wide),
-                        icon: Icon(
-                          wide && _signalSettingsOpen
-                              ? Icons.expand_less_rounded
-                              : Icons.tune_rounded,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+              child: PlaybackArt(
+                player: player,
+                options: _view,
+                metadata: _metadata,
+                settings: () => _showSignalSettings(wide: wide),
               ),
             ),
           ),
@@ -889,16 +1021,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         ],
                       ),
                     ),
+                    if (track == null)
+                      FilledButton.icon(
+                        onPressed: player.pickFolder,
+                        icon: const Icon(Icons.create_new_folder_outlined),
+                        label: const Text("Папка"),
+                      ),
                     const SizedBox(width: 8),
-                    VolumeButton(
-                      volume: player.volume,
-                      onVolumeChanged: player.setVolume,
-                    ),
-                    IconButton(
-                      tooltip: 'Эквалайзер',
-                      onPressed: _showEqualizer,
-                      icon: const Icon(Icons.equalizer_rounded),
-                    ),
+                    if (track != null) ...[
+                      IconButton(
+                        tooltip: _collections.isFavorite(track.path)
+                            ? 'Убрать из избранного'
+                            : 'В избранное',
+                        onPressed: _ready ? () => _favorite(track) : null,
+                        icon: Icon(
+                          _collections.isFavorite(track.path)
+                              ? Icons.favorite_rounded
+                              : Icons.favorite_border_rounded,
+                          color: _colors.primary,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Действия с треком',
+                        onPressed: _ready
+                            ? () => showTrackMenu(
+                                context,
+                                player,
+                                _collections,
+                                track,
+                              )
+                            : null,
+                        icon: const Icon(Icons.more_horiz_rounded),
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -920,6 +1075,53 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   shuffleEnabled: player.shuffleEnabled,
                   onShuffle: player.toggleShuffle,
                 ),
+                const SizedBox(height: 12),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: _ready
+                          ? () => showCollections(context, player, _collections)
+                          : null,
+                      icon: const Icon(Icons.library_music_rounded),
+                      label: const Text('Подборки'),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Таймер сна',
+                          onPressed: _sleep,
+                          icon: Icon(
+                            player.sleepUntil == null
+                                ? Icons.bedtime_outlined
+                                : Icons.bedtime_rounded,
+                            color: player.sleepUntil == null
+                                ? null
+                                : _colors.primary,
+                          ),
+                        ),
+                        VolumeButton(
+                          volume: player.volume,
+                          onVolumeChanged: player.setVolume,
+                        ),
+                        IconButton(
+                          tooltip: 'Эквалайзер',
+                          onPressed: _showEqualizer,
+                          icon: const Icon(Icons.equalizer_rounded),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                if (player.sleepUntil case final until?)
+                  TextButton(
+                    onPressed: _sleep,
+                    child: Text(
+                      'Пауза в ${TimeOfDay.fromDateTime(until).format(context)} · Изменить',
+                    ),
+                  ),
               ],
             ),
           ),
@@ -930,7 +1132,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _signalSettings({StateSetter? refresh}) {
     void change(VoidCallback update) {
-      setState(update);
+      _view.change(update);
       refresh?.call(() {});
     }
 
@@ -954,8 +1156,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       SignalShape.spectrogram => 'Спектрограмма',
                       SignalShape.ring => 'Кольцо',
                     }),
-                    selected: _signalShape == shape,
-                    onSelected: (_) => change(() => _signalShape = shape),
+                    selected: _view.shape == shape,
+                    onSelected: (_) => change(() => _view.shape = shape),
                   ),
               ],
             ),
@@ -963,15 +1165,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Row(
               children: [
                 const Expanded(child: Text('Интенсивность')),
-                Text('${(_signalIntensity * 100).round()}%'),
+                Text('${(_view.intensity * 100).round()}%'),
               ],
             ),
             Slider(
-              value: _signalIntensity,
+              value: _view.intensity,
               divisions: 20,
               semanticFormatterCallback: (value) =>
                   'Интенсивность визуализации, ${(value * 100).round()}%',
-              onChanged: (value) => change(() => _signalIntensity = value),
+              onChanged: (value) {
+                _view.change(() => _view.intensity = value, save: false);
+                refresh?.call(() {});
+              },
+              onChangeEnd: (value) => change(() => _view.intensity = value),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Показывать обложки'),
+              subtitle: const Text('Если у трека есть обложка'),
+              value: _view.cover,
+              onChanged: (v) => change(() => _view.cover = v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Анимации'),
+              value: _view.motion,
+              onChanged: (v) => change(() => _view.motion = v),
             ),
           ],
         ),
@@ -1008,7 +1227,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget _trackName(Track? track, {required bool wide}) {
     final title = track == null
         ? 'Ваша музыка'
-        : p.basenameWithoutExtension(track.name);
+        : _metadata.title ?? p.basenameWithoutExtension(track.name);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Semantics(
       label: title,
@@ -1103,7 +1322,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         children: [
           tab(
             query.isEmpty
-                ? 'Очередь · ${tracks.length}'
+                ? 'Треки · ${tracks.length}'
                 : 'Найдено · $visibleCount',
             false,
           ),
@@ -1275,7 +1494,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          onTap: () => player.playTrack(index),
+          trailing: IconButton(
+            tooltip: 'Действия с треком',
+            onPressed: _ready
+                ? () => showTrackMenu(context, player, _collections, track)
+                : null,
+            icon: const Icon(Icons.more_horiz_rounded),
+          ),
+          onTap: () {
+            if (player.customQueue) player.clearCollection();
+            if (player.currentIndex == index) {
+              player.togglePlayback();
+            } else {
+              player.playTrack(index);
+            }
+          },
         ),
       ),
     );
@@ -1347,34 +1580,4 @@ class _EmptyQueue extends StatelessWidget {
       ),
     );
   }
-}
-
-class _PaletteSwatch extends StatelessWidget {
-  const _PaletteSwatch({required this.colors});
-
-  final ColorScheme colors;
-
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: SizedBox(
-      width: 24,
-      height: 14,
-      child: Stack(
-        children: [
-          Positioned(left: 10, child: _dot(colors.secondary)),
-          _dot(colors.primary),
-        ],
-      ),
-    ),
-  );
-
-  Widget _dot(Color color) => Container(
-    width: 14,
-    height: 14,
-    decoration: BoxDecoration(
-      color: color,
-      shape: BoxShape.circle,
-      border: Border.all(color: colors.surface),
-    ),
-  );
 }

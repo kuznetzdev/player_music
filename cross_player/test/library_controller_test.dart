@@ -7,8 +7,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'player_controller_test.dart' show FakeAudioOutput;
 
 class MemoryLibraryStorage extends LibraryStorage {
-  MemoryLibraryStorage(this.data);
+  MemoryLibraryStorage(this.data, [this.session = const SessionData()]);
   LibraryData data;
+  SessionData session;
+
+  @override
+  Future<SessionData> loadSession() async => session;
+
+  @override
+  Future<void> saveSession(SessionData value) async => session = value;
 
   @override
   Future<LibraryData> load() async => data;
@@ -33,6 +40,12 @@ void main() {
         LibraryData(
           folders: [directory.path],
           files: [(name: 'second.mp3', path: second.path)],
+          folderCache: {
+            directory.path: [
+              (name: 'first.mp3', path: first.path),
+              (name: 'second.mp3', path: second.path),
+            ],
+          },
         ),
       );
       final audio = FakeAudioOutput();
@@ -78,6 +91,70 @@ void main() {
       expect(player.libraryFolders, [missing]);
       expect(storage.data.folders, [missing]);
       expect(player.error, isNotNull);
+    },
+  );
+  test(
+    'restores paused position and sound settings, then resumes at position',
+    () async {
+      final storage = MemoryLibraryStorage(
+        const LibraryData(files: [(name: 'a.mp3', path: '/a.mp3')]),
+        const SessionData(
+          currentPath: '/a.mp3',
+          positionMs: 1000,
+          durationMs: 3000,
+          volume: 0.4,
+          equalizer: [1, 2, 3, 4, 5],
+          history: ['/a.mp3'],
+        ),
+      );
+      final audio = FakeAudioOutput();
+      final player = PlayerController(
+        audioOutput: audio,
+        libraryStorage: storage,
+      );
+      addTearDown(player.dispose);
+      await player.restoreLibrary();
+      expect(player.isPlaying, isFalse);
+      expect(player.position, const Duration(seconds: 1));
+      expect(player.volume, 0.4);
+      expect(player.equalizerGains, [1, 2, 3, 4, 5]);
+      expect(player.history, ['/a.mp3']);
+      expect(audio.sources, isEmpty);
+      await player.resume();
+      expect(audio.currentPosition, const Duration(seconds: 1));
+      await player.pause();
+      expect(storage.session.positionMs, 1000);
+    },
+  );
+
+  test(
+    'collection navigation uses its order and clear restores library queue',
+    () async {
+      final storage = MemoryLibraryStorage(
+        const LibraryData(
+          files: [
+            (name: 'a', path: '/a'),
+            (name: 'b', path: '/b'),
+            (name: 'c', path: '/c'),
+          ],
+        ),
+      );
+      final player = PlayerController(
+        audioOutput: FakeAudioOutput(),
+        libraryStorage: storage,
+      );
+      addTearDown(player.dispose);
+      await player.restoreLibrary();
+      await player.playCollection(['/c', '/a']);
+      expect(player.queueIndices, [2, 0]);
+      await player.next();
+      expect(player.currentIndex, 0);
+      expect(player.hasNext, isFalse);
+      player.setQueue(['/a', '/c']);
+      expect(player.currentIndex, 0);
+      expect(player.queueIndices, [0, 2]);
+      player.clearCollection();
+      expect(player.queueIndices, [0, 1, 2]);
     },
   );
 }
