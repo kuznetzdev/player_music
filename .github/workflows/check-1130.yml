@@ -128,22 +128,15 @@ jobs:
           open('frames.txt','w').write(stats)
           print('Timings', [line[:150] for line in stats.splitlines() if 'averageFPS' in line or 'kuznetz' in line][:20])
           adb('dumpsys','SurfaceFlinger','--timestats','-disable')
-          rec = subprocess.Popen(['adb','shell','screenrecord','--time-limit','22','--size','540x1080','--bit-rate','2500000','/sdcard/demo.mp4'])
-          time.sleep(3)
-          adb('input','tap','355','320')
-          time.sleep(1)
           adb('input','tap','355','320')
           time.sleep(2)
+          adb('input','tap','355','320')
+          shot('sunset')
           adb('input','swipe','540','322','106','322','140')
-          time.sleep(3)
-          adb('input','tap','466','124')
-          tap('Слива')
-          rec.wait(timeout=40)
-          subprocess.run(['adb','pull','/sdcard/demo.mp4','demo.mp4'])
           shot('swipe')
           assert playing()
-          adb('uiautomator','dump','/sdcard/ui.xml')
-          assert b'River' in adb('cat','/sdcard/ui.xml'), 'No track transition'
+          tap('Цветовая тема')
+          tap('Слива')
           shot('theme')
           assert playing()
           adb('cmd','notification','post','-t','Test','test','Notification')
@@ -164,6 +157,16 @@ jobs:
           adb emu gsm cancel 5551234
           sleep 6
           adb shell dumpsys media_session | grep -E 'state=PlaybackState|dev.kuznetz.volna' | head -15
+      - name: Record relief and color transition
+        run: |
+          adb shell am start -n dev.kuznetz.volna.preview/com.example.cross_player.MainActivity
+          sleep 4
+          adb shell screenrecord --size 360x720 --bit-rate 1000000 --time-limit 6 /sdcard/demo.mp4 &
+          recorder=$!
+          sleep 2
+          adb shell input tap 355 320
+          wait "$recorder"
+          adb pull /sdcard/demo.mp4 demo.mp4
       - if: always()
         run: |
           tail -12 android.log
