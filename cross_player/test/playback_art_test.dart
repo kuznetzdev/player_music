@@ -2,6 +2,7 @@ import 'package:cross_player/library_storage.dart';
 import 'package:cross_player/playback_art.dart';
 import 'package:cross_player/player_controller.dart';
 import 'package:cross_player/track_metadata.dart';
+import 'package:cross_player/signal_artwork.dart';
 import 'package:cross_player/view_options.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,7 +27,7 @@ void main() {
       ),
     );
     addTearDown(player.dispose);
-    final options = ViewOptions();
+    final options = ViewOptions()..shape = SignalShape.spectrogram;
     addTearDown(options.dispose);
     await player.restoreLibrary();
     await tester.pumpWidget(
@@ -53,10 +54,12 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    final surface = tester.element(find.byType(SignalArtwork));
     await drag(-34);
     expect(audio.sources, isEmpty);
     await drag(-120);
     expect(player.currentTrack?.name, 'River');
+    expect(tester.element(find.byType(SignalArtwork)), same(surface));
     await drag(120);
     expect(player.currentTrack?.name, 'Ocean');
     expect(audio.sources, hasLength(2));

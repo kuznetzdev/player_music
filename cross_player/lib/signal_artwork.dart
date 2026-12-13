@@ -50,6 +50,7 @@ class _SignalArtworkState extends State<SignalArtwork>
     duration: const Duration(milliseconds: 380),
   );
   late final _relief = _ReliefMesh();
+  double _handoff = 1;
   SignalArtworkPalette? _startPalette;
   SignalArtworkPalette? _shownPalette;
 
@@ -86,6 +87,7 @@ class _SignalArtworkState extends State<SignalArtwork>
     _reduceMotion = reduced;
     _tickerEnabled = tickerEnabled;
     if (reduced && _tint.isAnimating) _tint.value = 1;
+    if (reduced || !tickerEnabled) _handoff = 1;
     if (changed) _inputChanged();
   }
 
@@ -101,8 +103,20 @@ class _SignalArtworkState extends State<SignalArtwork>
       widget.spectrum?.addListener(_spectrumChanged);
     }
     if (oldWidget.trackKey != widget.trackKey) {
-      _bands.fillRange(0, _bands.length, 0);
-      _peaks.fillRange(0, _peaks.length, 0);
+      final blend =
+          oldWidget.trackKey != null &&
+          widget.playing &&
+          _tickerEnabled &&
+          !_reduceMotion &&
+          widget.intensity > 0;
+      _handoff = 1;
+      if (!blend) {
+        _bands.fillRange(0, _bands.length, 0);
+        _peaks.fillRange(0, _peaks.length, 0);
+      } else if (widget.shape == SignalShape.spectrogram) {
+        _relief.capture();
+        _handoff = 0;
+      }
       _history.clear();
       _kick = 0;
       _lastLevel = 0;
@@ -154,6 +168,7 @@ class _SignalArtworkState extends State<SignalArtwork>
       return;
     }
     if (widget.intensity <= 0) {
+      _handoff = 1;
       _lastLevel = 0;
       _bands.fillRange(0, _bands.length, 0);
       _peaks.fillRange(0, _peaks.length, 0);
@@ -185,7 +200,8 @@ class _SignalArtworkState extends State<SignalArtwork>
       _kick = widget.intensity.clamp(0.0, 1.0);
     }
     _lastLevel = bass;
-    if (values.any((value) => value > .003) ||
+    if (_handoff < 1 ||
+        values.any((value) => value > .003) ||
         _bands.any((value) => value > .003) ||
         _kick > .003) {
       if (!_motion.isAnimating) {
@@ -211,7 +227,8 @@ class _SignalArtworkState extends State<SignalArtwork>
     final attack = 1 - math.exp(-dt * 18);
     final release = 1 - math.exp(-dt * 5);
     final decay = math.exp(-dt * 2.3);
-    var moving = false;
+    _handoff = math.min(1, _handoff + dt / .34);
+    var moving = _handoff < 1;
     for (var i = 0; i < _bandCount; i++) {
       final target = targets[i] * intensity;
       final coefficient = target > _bands[i] ? attack : release;
@@ -318,6 +335,7 @@ class _SignalArtworkState extends State<SignalArtwork>
                     ? _relief
                     : null,
                 shape: widget.shape,
+                handoff: Curves.easeInOutCubic.transform(_handoff),
                 idle:
                     (!widget.playing || widget.intensity <= 0) &&
                     !_bands.any((value) => value > 0),
@@ -366,6 +384,7 @@ class SignalArtworkPalette {
 class SignalArtworkPainter extends CustomPainter {
   const SignalArtworkPainter._({
     required this._relief,
+    required this.handoff,
     required this.shape,
     required this.idle,
     required this.bands,
@@ -378,6 +397,7 @@ class SignalArtworkPainter extends CustomPainter {
 
   final SignalShape shape;
   final _ReliefMesh? _relief;
+  final double handoff;
   final bool idle;
   final List<double> bands;
   final List<double> peaks;
@@ -449,7 +469,7 @@ class SignalArtworkPainter extends CustomPainter {
         _drawSpectrum(canvas, usable);
       case SignalShape.spectrogram:
         if (!size.isEmpty && bands.isNotEmpty) {
-          _relief!.draw(canvas, size, palette, _ridgeLevels);
+          _relief!.draw(canvas, size, palette, _ridgeLevels, handoff);
         }
       case SignalShape.ring:
         _drawOrbit(canvas, usable);
@@ -646,6 +666,7 @@ class SignalArtworkPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant SignalArtworkPainter oldDelegate) =>
+      handoff != oldDelegate.handoff ||
       idle != oldDelegate.idle ||
       shape != oldDelegate.shape ||
       !listEquals(bands, oldDelegate.bands) ||
@@ -659,7 +680,7 @@ class SignalArtworkPainter extends CustomPainter {
 // Each column has six vertices, from the top of the rim down to the base.
 // Keep the geometry and gradients between frames. Only heights follow the FFT.
 class _ReliefMesh {
-  static const steps = 120;
+  static const steps = 96;
   static const layers = 7;
   static const rows = 6;
   static const columns = (steps + 1) * layers;
@@ -670,6 +691,16 @@ class _ReliefMesh {
   final amplitude = typed.Float32List(columns);
   (Color, Color, Color)? _colors;
   Size? _size;
+  final _previous = typed.Float32List(columns);
+
+  void capture() {
+    final size = _size;
+    if (size == null) return;
+    for (var col = 0; col < columns; col++) {
+      final k = col * rows * 2;
+      _previous[col] = (points[k + 3] + points[k + 5]) / (2 * size.height);
+    }
+  }
 
   _ReliefMesh() {
     var cursor = 0;
@@ -732,6 +763,7 @@ class _ReliefMesh {
     Size size,
     SignalArtworkPalette palette,
     List<double> Function(int) levelsAt,
+    double handoff,
   ) {
     prepare(size, palette);
     for (var plan = 0; plan < layers; plan++) {
@@ -749,7 +781,10 @@ class _ReliefMesh {
             (.5 + f - f * f) * levels[j] +
             .5 * f * f * next;
         final col = plan * (steps + 1) + i;
-        final y = baseline[col] - amplitude[col] * energy;
+        final target = baseline[col] - amplitude[col] * energy;
+        final y = handoff == 1
+            ? target
+            : target * handoff + _previous[col] * size.height * (1 - handoff);
         final k = col * rows * 2;
         points[k + 1] = y - half - .75;
         points[k + 3] = y - half;

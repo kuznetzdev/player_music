@@ -49,7 +49,6 @@ class PlaybackArt extends StatelessWidget {
         options.intensity > 0 &&
         !reduced;
     Widget signal() => SignalArtwork(
-      key: ValueKey(player.currentTrack?.path),
       playing: player.isPlaying,
       spectrum: active ? player.audioSpectrum : null,
       trackKey: player.currentTrack?.path,
@@ -85,7 +84,6 @@ class PlaybackArt extends StatelessWidget {
                 }
               : null,
           behavior: HitTestBehavior.opaque,
-
           child: Stack(
             fit: StackFit.expand,
             children: [
