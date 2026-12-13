@@ -27,12 +27,11 @@ class PlayerController extends ChangeNotifier {
     AudioOutput? audioOutput,
     this.requestAudioFocus,
     this.releaseAudioFocus,
-    LibraryStorage? libraryStorage,
-  }) : _audio = audioOutput ?? SoLoudAudioOutput(),
-       _libraryStorage = libraryStorage;
+    this.libraryStorage,
+  }) : _audio = audioOutput ?? SoLoudAudioOutput();
 
   final AudioOutput _audio;
-  final LibraryStorage? _libraryStorage;
+  final LibraryStorage? libraryStorage;
   final Map<String, List<Track>> _folders = {};
   final List<Track> _individual = [];
   bool libraryBusy = false;
@@ -121,7 +120,7 @@ class PlayerController extends ChangeNotifier {
   });
 
   Future<void> restoreLibrary() => _libraryOperation(() async {
-    final storage = _libraryStorage;
+    final storage = libraryStorage;
     if (storage == null) return;
     final data = await storage.load();
     _individual
@@ -200,7 +199,7 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> _saveLibrary() async {
     try {
-      await _libraryStorage?.save(
+      await libraryStorage?.save(
         LibraryData(
           folders: _folders.keys.toList(),
           files: [
