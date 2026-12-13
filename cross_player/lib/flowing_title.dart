@@ -121,7 +121,10 @@ class _LoopState extends State<_Loop> with SingleTickerProviderStateMixin {
                             width: pitch,
                             child: Align(
                               alignment: Alignment.centerLeft,
-                              child: widget.label,
+                              child: ExcludeSemantics(
+                                excluding: i == 0,
+                                child: widget.label,
+                              ),
                             ),
                           ),
                       ],
