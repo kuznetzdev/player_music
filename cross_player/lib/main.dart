@@ -250,9 +250,11 @@ class _WaveAppState extends State<WaveApp> {
       darkTheme: followsSystem ? PlayerPalette.neon.theme : null,
       themeMode: followsSystem ? ThemeMode.system : ThemeMode.light,
       themeAnimationDuration:
-          MediaQuery.maybeDisableAnimationsOf(context) == true
+          !_options.motion ||
+              MediaQuery.maybeDisableAnimationsOf(context) == true
           ? Duration.zero
-          : const Duration(milliseconds: 180),
+          : const Duration(milliseconds: 400),
+      themeAnimationCurve: Curves.easeInOutCubic,
       home: PlayerScreen(
         options: _options,
         controller: widget.playerController,
@@ -312,15 +314,28 @@ class _PlayerScreenState extends State<PlayerScreen>
     final path = player.currentTrack?.path;
     if (_metadataPath == path) return;
     _metadataPath = path;
-    _metadata = const TrackMetadata();
-    if (path == null) return;
-    readTrackMetadata(path).then((value) {
+    if (path == null) {
+      _metadata = const TrackMetadata();
+      return;
+    }
+    // Keep the last cover in place until the replacement is decoded.
+    _metadata = TrackMetadata(artwork: _metadata.artwork);
+    readTrackMetadata(path).then((value) async {
+      if (!mounted || path != _metadataPath) return;
+      if (value.artwork case final bytes? when _view.cover) {
+        await precacheImage(
+          ResizeImage(MemoryImage(bytes), width: 900),
+          context,
+          onError: (_, _) {},
+        );
+      }
       if (mounted && path == _metadataPath) setState(() => _metadata = value);
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    player.setForeground(state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       unawaited(player.saveSession());
@@ -914,11 +929,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final track = player.currentTrack;
     final isPlaying = player.isPlaying;
     final credits = [_metadata.artist, _metadata.album].nonNulls.join(' · ');
-    final status = player.requestedTrackIndex != null
-        ? 'Открывается выбранный трек'
-        : track == null
-        ? 'Добавьте музыку с устройства'
-        : credits;
+    final status = track == null ? 'Добавьте музыку с устройства' : credits;
 
     return Padding(
       padding: EdgeInsets.all(wide ? 12 : 0),
@@ -929,11 +940,14 @@ class _PlayerScreenState extends State<PlayerScreen>
             borderRadius: BorderRadius.circular(28),
             child: SizedBox(
               height: artworkHeight,
-              child: PlaybackArt(
-                player: player,
-                options: _view,
-                metadata: _metadata,
-                settings: () => _showSignalSettings(wide: wide),
+              child: TickerMode(
+                enabled: wide || !_mini,
+                child: PlaybackArt(
+                  player: player,
+                  options: _view,
+                  metadata: _metadata,
+                  settings: () => _showSignalSettings(wide: wide),
+                ),
               ),
             ),
           ),
@@ -961,24 +975,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 Row(
                   children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _trackName(track, wide: wide),
-                          if (status.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              status,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: _colors.onSurfaceVariant,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
+                      child: _trackName(track, wide: wide, status: status),
                     ),
                     if (track == null)
                       FilledButton.icon(
@@ -1016,11 +1013,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ],
                 ),
                 const SizedBox(height: 8),
-                SeekBar(
-                  key: ValueKey(player.currentTrack ?? player),
-                  position: player.position,
-                  duration: player.duration,
-                  onSeek: player.seek,
+                ValueListenableBuilder(
+                  valueListenable: player.progress,
+                  builder: (context, _, _) => SeekBar(
+                    key: ValueKey(player.currentTrack ?? player),
+                    position: player.position,
+                    duration: player.duration,
+                    onSeek: player.seek,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TransportControls(
@@ -1176,48 +1176,75 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  Widget _trackName(Track? track, {required bool wide}) {
+  Widget _trackName(
+    Track? track, {
+    required bool wide,
+    required String status,
+  }) {
     final title = track == null
         ? 'Ваша музыка'
         : _metadata.title ?? p.basenameWithoutExtension(track.name);
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduced = MediaQuery.disableAnimationsOf(context);
     return Semantics(
-      label: title,
+      label: [title, if (status.isNotEmpty) status].join(', '),
       liveRegion: true,
       excludeSemantics: true,
-      child: AnimatedSwitcher(
-        layoutBuilder: (current, previous) => Stack(
-          alignment: Alignment.centerLeft,
-          children: [...previous, ?current],
-        ),
-        duration: reduceMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 190),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, .08),
-              end: Offset.zero,
-            ).animate(animation),
-            child: child,
+      child: AnimatedSize(
+        duration: reduced ? Duration.zero : const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.centerLeft,
+        child: AnimatedSwitcher(
+          layoutBuilder: (current, previous) => Stack(
+            alignment: Alignment.centerLeft,
+            children: [
+              for (final child in previous)
+                Positioned(left: 0, right: 0, child: child),
+              ?current,
+            ],
           ),
-        ),
-        child: Text(
-          title,
-          key: ValueKey(track?.path),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: _colors.onSurface,
-
-            fontSize: wide ? 32 : 26,
-
-            height: 1.16,
-            fontWeight: FontWeight.w600,
-            letterSpacing: -.7,
+          duration: reduced ? Duration.zero : const Duration(milliseconds: 320),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeOutCubic,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, .16),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
+          ),
+          child: Column(
+            key: ValueKey((track?.path, title, status)),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: _colors.onSurface,
+                  fontSize: wide ? 32 : 26,
+                  height: 1.16,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -.7,
+                ),
+              ),
+              if (status.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  status,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: _colors.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
       ),

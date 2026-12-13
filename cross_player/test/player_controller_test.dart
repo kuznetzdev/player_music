@@ -61,13 +61,25 @@ class FakeAudioOutput implements AudioOutput {
   }
 
   @override
-  Duration get position => currentPosition;
+  Duration get position {
+    positionReads++;
+    return currentPosition;
+  }
+
+  int positionReads = 0;
+  int spectrumReads = 0;
+  bool visualizing = false;
+  @override
+  void setSpectrumEnabled(bool enabled) => visualizing = enabled;
 
   @override
   bool get hasActiveVoice => active;
 
   @override
-  List<double> get outputSpectrum => spectrum;
+  List<double> get outputSpectrum {
+    spectrumReads++;
+    return spectrum;
+  }
 
   @override
   void setEqualizerGains(List<double> gains) => this.gains = [...gains];
@@ -535,12 +547,44 @@ void main() {
     player.dispose();
   });
 
+  testWidgets(
+    'only visible playback requests FFT and background stays responsive',
+    (tester) async {
+      final audio = FakeAudioOutput()..trackLength = const Duration(minutes: 4);
+      final player = PlayerController(audioOutput: audio);
+      addTearDown(player.dispose);
+      void draw() {}
+      player.audioSpectrum.addListener(draw);
+      await loadTwo(picker, player);
+      await tester.pump(const Duration(seconds: 1));
+      expect(audio.visualizing, isTrue);
+      expect(audio.spectrumReads, 25);
+      player.setForeground(false);
+      expect(audio.visualizing, isFalse);
+      audio.spectrumReads = 0;
+      audio.positionReads = 0;
+      await tester.pump(const Duration(seconds: 2));
+      expect(audio.spectrumReads, 0);
+      expect(audio.positionReads, lessThanOrEqualTo(5));
+      expect(player.isPlaying, isTrue);
+      player.setForeground(true);
+      expect(audio.visualizing, isTrue);
+      player.audioSpectrum.removeListener(draw);
+      expect(audio.visualizing, isFalse);
+      player.audioSpectrum.addListener(draw);
+      await player.pause();
+      expect(audio.visualizing, isFalse);
+      player.audioSpectrum.removeListener(draw);
+    },
+  );
+
   test(
     'equalizer bounds gains and spectrum follows output and pause',
     () async {
       final audio = FakeAudioOutput()..spectrum = [0.2, 0.7];
       final player = PlayerController(audioOutput: audio);
       picker.files = [file('one.mp3', '/one.mp3')];
+      player.audioSpectrum.addListener(() {});
       await player.pickFiles();
       expect(audio.gains, [0, 0, 0, 0, 0]);
       player.setEqualizerGains([9, -9, 4, 0, 1]);

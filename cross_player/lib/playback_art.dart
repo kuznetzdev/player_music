@@ -49,9 +49,15 @@ class PlaybackArt extends StatelessWidget {
     final art = metadata.artwork;
     final colors = Theme.of(context).colorScheme;
     final reduced = MediaQuery.disableAnimationsOf(context);
+    final active =
+        TickerMode.valuesOf(context).enabled &&
+        options.motion &&
+        options.intensity > 0 &&
+        !reduced;
     Widget signal() => SignalArtwork(
+      key: ValueKey(player.currentTrack?.path),
       playing: player.isPlaying,
-      spectrum: player.audioSpectrum,
+      spectrum: active ? player.audioSpectrum : null,
       trackKey: player.currentTrack?.path,
       shape: options.shape,
       tint: options.tint,
@@ -88,12 +94,21 @@ class PlaybackArt extends StatelessWidget {
             AnimatedSwitcher(
               duration: reduced
                   ? Duration.zero
-                  : const Duration(milliseconds: 260),
+                  : const Duration(milliseconds: 340),
+              switchInCurve: Curves.easeInOutCubic,
+              switchOutCurve: Curves.easeInOutCubic,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween(begin: 1.025, end: 1.0).animate(animation),
+                  child: child,
+                ),
+              ),
               layoutBuilder: (current, old) =>
                   Stack(fit: StackFit.expand, children: [...old, ?current]),
               child: showCover
                   ? ColoredBox(
-                      key: ValueKey(player.currentTrack?.path),
+                      key: ObjectKey(art),
                       color: colors.surfaceContainerLow,
                       child: Stack(
                         fit: StackFit.expand,

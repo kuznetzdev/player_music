@@ -22,6 +22,25 @@ class Track {
   final String path;
 }
 
+class _Spectrum extends ValueNotifier<List<double>> {
+  _Spectrum(this.onDemandChanged) : super(const []);
+  final VoidCallback onDemandChanged;
+  bool get visible => hasListeners;
+
+  @override
+  void addListener(VoidCallback listener) {
+    final first = !hasListeners;
+    super.addListener(listener);
+    if (first) onDemandChanged();
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) onDemandChanged();
+  }
+}
+
 class PlayerController extends ChangeNotifier {
   PlayerController({
     AudioOutput? audioOutput,
@@ -54,11 +73,15 @@ class PlayerController extends ChangeNotifier {
   final Future<bool> Function()? requestAudioFocus;
   final Future<void> Function()? releaseAudioFocus;
   final List<Track> _tracks = [];
-  final ValueNotifier<List<double>> _audioSpectrum = ValueNotifier(const []);
+  late final _audioSpectrum = _Spectrum(_syncSpectrum);
+  final _progress = ValueNotifier(Duration.zero);
+  ValueListenable<Duration> get progress => _progress;
+  bool _foreground = true;
+  bool _analyzing = false;
   Future<void> _pending = Future.value();
   Future<void>? _initializing;
   Timer? _pollTimer;
-  Timer? _positionTimer;
+
   Timer? _sessionTimer;
   Timer? _sessionDebounce;
   Future<void> _sessionWrites = Future.value();
@@ -708,32 +731,61 @@ class PlayerController extends ChangeNotifier {
     _notify();
   });
 
-  void _startPolling() {
+  void setForeground(bool foreground) {
+    if (_foreground == foreground) return;
+    _foreground = foreground;
+    if (isPlaying) {
+      _syncSpectrum();
+      _schedulePoll();
+    }
+  }
+
+  void _syncSpectrum() {
+    if (_disposed || !_initialized) return;
+    final enabled =
+        _foreground &&
+        isPlaying &&
+        _pollTimer != null &&
+        _audioSpectrum.visible;
+    if (_analyzing == enabled) return;
+    _audio.setSpectrumEnabled(enabled);
+    _analyzing = enabled;
+  }
+
+  void _schedulePoll() {
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
-      unawaited(_poll());
+    // Retain tight end-of-track detection near the next transition.
+    final fast =
+        _foreground || duration - position <= const Duration(seconds: 1);
+    final interval = Duration(milliseconds: fast ? 40 : 500);
+    _pollTimer = Timer.periodic(interval, (timer) {
+      _poll();
+      if (!isPlaying) return;
+      if (!fast || timer.tick % 5 == 0) _progress.value = position;
+      if (!fast && duration - position <= const Duration(seconds: 1))
+        _schedulePoll();
     });
-    _positionTimer?.cancel();
+  }
+
+  void _startPolling() {
+    _schedulePoll();
+    _syncSpectrum();
     _sessionTimer?.cancel();
     _sessionTimer = Timer.periodic(
       const Duration(seconds: 5),
       (_) => unawaited(saveSession()),
     );
-    _positionTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
-      if (isPlaying) _notify();
-    });
   }
 
   void _stopPolling() {
     _pollTimer?.cancel();
     _pollTimer = null;
-    _positionTimer?.cancel();
-    _positionTimer = null;
+    _syncSpectrum();
     _sessionTimer?.cancel();
     _sessionTimer = null;
   }
 
-  Future<void> _poll() async {
+  void _poll() {
     if (_polling || _disposed || !isPlaying) return;
     _polling = true;
     try {
@@ -751,7 +803,7 @@ class PlayerController extends ChangeNotifier {
         return;
       }
       position = _audio.position;
-      _setAudioSpectrum(_audio.outputSpectrum);
+      if (_analyzing) _setAudioSpectrum(_audio.outputSpectrum);
     } catch (exception, stack) {
       _streamError(exception, stack);
     } finally {
@@ -856,6 +908,7 @@ class PlayerController extends ChangeNotifier {
       }),
     );
     _audioSpectrum.dispose();
+    _progress.dispose();
     super.dispose();
   }
 }

@@ -3,6 +3,47 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('tint blends from the displayed color, including rapid taps', (
+    tester,
+  ) async {
+    Future<void> show(SignalTint tint, {bool reduced = false}) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(disableAnimations: reduced),
+              child: SignalArtwork(playing: false, tint: tint),
+            ),
+          ),
+        );
+    Color primary() =>
+        (tester
+                    .widget<CustomPaint>(
+                      find.byWidgetPredicate(
+                        (w) =>
+                            w is CustomPaint &&
+                            w.painter is SignalArtworkPainter,
+                      ),
+                    )
+                    .painter!
+                as SignalArtworkPainter)
+            .palette
+            .primary;
+    await show(SignalTint.lagoon);
+    final original = primary();
+    await show(SignalTint.sunset);
+    expect(primary(), original);
+    await tester.pump(const Duration(milliseconds: 190));
+    final mid = primary();
+    expect(mid, isNot(original));
+    expect(mid, isNot(const Color(0xffffce77)));
+    await show(SignalTint.frost);
+    expect(primary(), mid);
+    await tester.pumpAndSettle();
+    expect(primary(), const Color(0xfff5fcff));
+    await show(SignalTint.sunset, reduced: true);
+    expect(primary(), const Color(0xffffce77));
+  });
+
   testWidgets('records four seconds of spectrum with newest samples first', (
     tester,
   ) async {

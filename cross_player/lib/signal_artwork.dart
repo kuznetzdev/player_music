@@ -43,7 +43,15 @@ class SignalArtwork extends StatefulWidget {
 }
 
 class _SignalArtworkState extends State<SignalArtwork>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
+  late final _tint = AnimationController(
+    vsync: this,
+    value: 1,
+    duration: const Duration(milliseconds: 380),
+  );
+  SignalArtworkPalette? _startPalette;
+  SignalArtworkPalette? _shownPalette;
+
   static const _bandCount = 24;
   static const _samplePeriod = Duration(milliseconds: 40);
   late final _motion = AnimationController(
@@ -76,12 +84,17 @@ class _SignalArtworkState extends State<SignalArtwork>
     final changed = reduced != _reduceMotion || tickerEnabled != _tickerEnabled;
     _reduceMotion = reduced;
     _tickerEnabled = tickerEnabled;
+    if (reduced && _tint.isAnimating) _tint.value = 1;
     if (changed) _inputChanged();
   }
 
   @override
   void didUpdateWidget(covariant SignalArtwork oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.tint != widget.tint && !_reduceMotion && _tickerEnabled) {
+      _startPalette = _shownPalette;
+      _tint.forward(from: 0);
+    }
     if (oldWidget.spectrum != widget.spectrum) {
       oldWidget.spectrum?.removeListener(_spectrumChanged);
       widget.spectrum?.addListener(_spectrumChanged);
@@ -133,7 +146,7 @@ class _SignalArtworkState extends State<SignalArtwork>
       _lastElapsed = null;
       return;
     }
-    if (!widget.playing) {
+    if (!widget.playing && widget.intensity > 0) {
       _lastLevel = 0;
       _motion.stop();
       _lastElapsed = null;
@@ -237,6 +250,7 @@ class _SignalArtworkState extends State<SignalArtwork>
   @override
   void dispose() {
     widget.spectrum?.removeListener(_spectrumChanged);
+    _tint.dispose();
     _motion.dispose();
     super.dispose();
   }
@@ -286,22 +300,32 @@ class _SignalArtworkState extends State<SignalArtwork>
     return ExcludeSemantics(
       child: RepaintBoundary(
         child: AnimatedBuilder(
-          animation: _motion,
-          builder: (context, _) => CustomPaint(
-            painter: SignalArtworkPainter(
-              shape: widget.shape,
-              idle:
-                  (!widget.playing || widget.intensity <= 0) &&
-                  !_bands.any((value) => value > 0),
-              bands: List<double>.unmodifiable(_bands),
-              peaks: List<double>.unmodifiable(_peaks),
-              history: List<List<double>>.unmodifiable(_history),
-              historyOffset: _historyOffset,
-              kick: _kick,
-              palette: palette,
-            ),
-            child: const SizedBox.expand(),
-          ),
+          animation: Listenable.merge([_motion, _tint]),
+          builder: (context, _) {
+            final start = _startPalette;
+            final current = start == null || _tint.isCompleted
+                ? palette
+                : start.blend(
+                    palette,
+                    Curves.easeInOutCubic.transform(_tint.value),
+                  );
+            _shownPalette = current;
+            return CustomPaint(
+              painter: SignalArtworkPainter(
+                shape: widget.shape,
+                idle:
+                    (!widget.playing || widget.intensity <= 0) &&
+                    !_bands.any((value) => value > 0),
+                bands: List<double>.unmodifiable(_bands),
+                peaks: List<double>.unmodifiable(_peaks),
+                history: List<List<double>>.unmodifiable(_history),
+                historyOffset: _historyOffset,
+                kick: _kick,
+                palette: current,
+              ),
+              child: const SizedBox.expand(),
+            );
+          },
         ),
       ),
     );
@@ -323,6 +347,15 @@ class SignalArtworkPalette {
   final Color secondary;
   final Color accent;
   final Color foreground;
+
+  SignalArtworkPalette blend(SignalArtworkPalette target, double t) =>
+      SignalArtworkPalette(
+        background: target.background,
+        primary: Color.lerp(primary, target.primary, t)!,
+        secondary: Color.lerp(secondary, target.secondary, t)!,
+        accent: Color.lerp(accent, target.accent, t)!,
+        foreground: target.foreground,
+      );
 }
 
 class SignalArtworkPainter extends CustomPainter {
@@ -362,7 +395,7 @@ class SignalArtworkPainter extends CustomPainter {
           ],
         ).createShader(rect),
     );
-    if (idle && !rect.isEmpty) {
+    if (idle && shape != SignalShape.spectrogram && !rect.isEmpty) {
       for (var i = 0; i < 12; i++) {
         final t = i / 11;
         _ribbon(
@@ -508,47 +541,120 @@ class SignalArtworkPainter extends CustomPainter {
     strip.dispose();
   }
 
-  // The front ridge is live. Older spectra recede over four seconds.
+  // Each ridge samples a wider time window as it moves into the distance.
+  List<double> _ridgeLevels(int layer) {
+    final levels = List<double>.filled(bands.length, 0);
+    if (layer == 0) {
+      levels.setAll(0, bands);
+    } else {
+      final age = layer * 15 - historyOffset;
+      final radius = 2 + layer;
+      var total = 0.0;
+      for (var offset = -radius; offset <= radius; offset++) {
+        final sample = age + offset;
+        final index = sample.floor();
+        final f = sample - index;
+        final weight = (radius + 1 - offset.abs()).toDouble();
+        total += weight;
+        if (index >= history.length) continue;
+        final a = history[index];
+        final b = history[math.min(index + 1, history.length - 1)];
+        for (var i = 0; i < levels.length; i++) {
+          levels[i] += weight * (a[i] + (b[i] - a[i]) * f);
+        }
+      }
+      for (var i = 0; i < levels.length; i++) {
+        levels[i] /= total;
+      }
+    }
+    // Mix nearby frequencies before interpolation so a single tone has shoulders.
+    double sample(int i) => levels[i.clamp(0, levels.length - 1).toInt()];
+    return List.generate(levels.length, (i) {
+      final energy =
+          (sample(i - 2) +
+              4 * sample(i - 1) +
+              6 * sample(i) +
+              4 * sample(i + 1) +
+              sample(i + 2)) /
+          16;
+      return math.sqrt(energy);
+    }, growable: false);
+  }
+
   void _drawRelief(Canvas canvas, Rect area) {
     if (area.isEmpty || bands.isEmpty) return;
-    for (var layer = 20; layer >= 0; layer--) {
-      final age = layer * 5 - historyOffset;
-      if (layer > 0 && age >= history.length) continue;
-      final depth = layer / 20;
-      final width = area.width * (.94 - .34 * depth);
-      final left = area.center.dx - width / 2;
-      final base = area.height * (.83 - .49 * depth);
-      final scale = area.height * (.56 - .28 * depth);
+    const steps = 120;
+    final silhouette = typed.Float32List((steps + 1) * 4);
+    final colors = typed.Int32List((steps + 1) * 2);
+    final glow = typed.Int32List(colors.length);
+    final paint = Paint();
+    void drawStrip() {
+      final strip = ui.Vertices.raw(
+        ui.VertexMode.triangleStrip,
+        silhouette,
+        colors: colors,
+      );
+      canvas.drawVertices(strip, BlendMode.dst, paint);
+      strip.dispose();
+    }
 
-      final a = layer == 0 ? bands : history[age.floor()];
-      final b = layer == 0
-          ? bands
-          : history[math.min(age.ceil(), history.length - 1)];
-      final mix = age - age.floor();
+    for (var layer = 6; layer >= 0; layer--) {
+      final depth = layer / 6;
+      final levels = _ridgeLevels(layer);
+      final base = .84 - .4 * depth;
+      final scale = .45 - .18 * depth;
       final color = Color.lerp(palette.primary, palette.secondary, depth)!;
-      final crest = layer == 0 ? Color.lerp(color, Colors.white, .32)! : color;
-      final levels = List<double>.generate(
-        bands.length,
-        (i) => math.sqrt(a[i] + (b[i] - a[i]) * mix),
-      );
-      _ribbon(
-        canvas,
-        Rect.fromLTWH(left, 0, width, area.height),
-        crest.withValues(alpha: 1 - .88 * depth),
-        layer == 0 ? 2.6 : 1.6 - .55 * depth,
-        (u) {
-          final x = u * (levels.length - 1);
-          final i = x.floor();
-          final f = x - i;
-          final prev = levels[math.max(0, i - 1)];
-          final next = levels[math.min(levels.length - 1, i + 1)];
-          final value =
-              .5 * (1 - f) * (1 - f) * prev +
-              (.5 + f - f * f) * levels[i] +
-              .5 * f * f * next;
-          return base - scale * value;
-        },
-      );
+      final far = Color.lerp(palette.secondary, palette.accent, depth)!;
+      final floor = Color.lerp(const Color(0xff090d19), color, .035)!;
+      for (var i = 0; i <= steps; i++) {
+        final u = i / steps;
+        final x = u * (levels.length - 1);
+        final j = x.floor();
+        final f = x - j;
+        final prev = levels[math.max(0, j - 1)];
+        final next = levels[math.min(levels.length - 1, j + 1)];
+        final energy =
+            .5 * (1 - f) * (1 - f) * prev +
+            (.5 + f - f * f) * levels[j] +
+            .5 * f * f * next;
+        final envelope = math.sin(math.pi * u);
+        final slope = .075 * math.sin(math.pi * (2.7 * u - 1.45 * depth));
+        final y = area.height * (base - envelope * (scale * energy + slope));
+        final ink = Color.lerp(color, far, u)!;
+        silhouette[i * 4] = silhouette[i * 4 + 2] = area.width * u;
+        silhouette[i * 4 + 1] = y;
+        silhouette[i * 4 + 3] = area.bottom;
+        colors[i * 2] = Color.lerp(
+          floor,
+          ink,
+          (.36 - .19 * depth) * envelope,
+        )!.toARGB32();
+        colors[i * 2 + 1] = floor.toARGB32();
+      }
+      drawStrip();
+      // Reuse the silhouette for a softly lit edge and a short falloff below it.
+      final width = layer == 0 ? 1.9 : 1.3 - .45 * depth;
+      for (var i = 0; i <= steps; i++) {
+        final u = i / steps;
+        final ink = Color.lerp(color, far, u)!;
+        final edge = layer == 0 ? Color.lerp(ink, Colors.white, .36)! : ink;
+        final fade = math.min(1.0, math.min(u, 1 - u) * 6) * (1 - .65 * depth);
+        final y = silhouette[i * 4 + 1];
+        silhouette[i * 4 + 1] = y - width / 2;
+        silhouette[i * 4 + 3] = y + width / 2;
+        colors[2 * i] = colors[2 * i + 1] = edge
+            .withValues(alpha: fade)
+            .toARGB32();
+        glow[2 * i] = edge.withValues(alpha: fade * .25).toARGB32();
+        glow[2 * i + 1] = edge.withValues(alpha: 0).toARGB32();
+      }
+      drawStrip();
+      for (var i = 0; i <= steps; i++) {
+        silhouette[i * 4 + 1] = silhouette[i * 4 + 3];
+        silhouette[i * 4 + 3] += area.height * .11;
+      }
+      colors.setAll(0, glow);
+      drawStrip();
     }
   }
 

@@ -10,6 +10,7 @@ class SoLoudAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
   SoLoudAudioHandler(this._player, this._session) {
     _player.addListener(_sync);
+    _player.progress.addListener(_sync);
     _session.interruptionEventStream.listen(_onInterruption);
     _session.becomingNoisyEventStream.listen((_) {
       _interruptedType = null;
@@ -40,6 +41,8 @@ class SoLoudAudioHandler extends BaseAudioHandler
   }
 
   Future<void> _onInterruption(AudioInterruptionEvent event) async {
+    // Android may lower volume for a notification. Keep the voice running.
+    if (event.type == AudioInterruptionType.duck) return;
     if (event.begin) {
       _interruptedType = null;
       if (_player.isPlaying) {

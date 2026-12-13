@@ -13,6 +13,7 @@ abstract interface class AudioOutput {
   Future<void> seek(Duration position);
   Duration get position;
   bool get hasActiveVoice;
+  void setSpectrumEnabled(bool enabled);
   List<double> get outputSpectrum;
   void setEqualizerGains(List<double> gains);
   void setVolume(double volume);
@@ -40,12 +41,8 @@ class SoLoudAudioOutput implements AudioOutput {
     _ownsEngine = true;
     _soloud.setFftDecibelRange(-76, -16);
     _soloud.setFftSmoothing(0.3);
-    _soloud.setVisualizationEnabled(
-      true,
-      windowSize: 4096,
-      kind: VisualizationKind.fft,
-    );
     _visualization ??= _soloud.audioVisualizationEvents.listen((data) {
+      if (!_analyzing) return;
       final fft = data.fftData;
       _spectrum = fft == null
           ? const []
@@ -55,6 +52,20 @@ class SoLoudAudioOutput implements AudioOutput {
               windowSize: 4096,
             );
     });
+  }
+
+  bool _analyzing = false;
+
+  @override
+  void setSpectrumEnabled(bool enabled) {
+    if (_analyzing == enabled || !_ownsEngine || !_soloud.isInitialized) return;
+    _soloud.setVisualizationEnabled(
+      enabled,
+      windowSize: 4096,
+      kind: VisualizationKind.fft,
+    );
+    _analyzing = enabled;
+    if (!enabled) _spectrum = const [];
   }
 
   @override
@@ -213,6 +224,7 @@ List<double> audioSpectrumFromFft(
   if (upperFrequency <= minimumFrequency) return result;
 
   final logRange = math.log(upperFrequency / minimumFrequency);
+  var bin = 1;
   for (var band = 0; band < audioSpectrumBandCount; band++) {
     final low =
         minimumFrequency * math.exp(logRange * band / audioSpectrumBandCount);
@@ -220,7 +232,7 @@ List<double> audioSpectrumFromFft(
         minimumFrequency *
         math.exp(logRange * (band + 1) / audioSpectrumBandCount);
     var peak = 0.0;
-    for (var bin = 1; bin < fft.length; bin++) {
+    for (; bin < fft.length; bin++) {
       final frequency = bin * sampleRate / windowSize;
       if (frequency < low) continue;
       if (frequency >= high) break;
