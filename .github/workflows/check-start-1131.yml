@@ -1,0 +1,60 @@
+name: Measure Android process startup on the same virtual device
+on:
+  push:
+    branches: [check-start-1131]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_AVD_HOME: /tmp/volna-avd
+    timeout-minutes: 35
+    steps:
+      - name: Prepare Android 14
+        run: |
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_5
+      - name: Wait for release build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: kuznetzdev/player_music
+        run: |
+
+          gh run download 49061730956 -n cross-player-android-v1.12.2 -D before
+          gh run download 49126004699 -n cross-player-android-v1.13.1 -D after
+      - name: Check first frame before and after upgrade
+        run: |
+          sudo apt-get install -y libpulse0 libxkbcommon-x11-0 libxcb-cursor0
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-snapshot -no-audio -gpu swiftshader -no-boot-anim &
+          sleep 5
+          kill -0 $!
+          timeout 90 adb wait-for-device
+          timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          adb shell wm size 720x1440
+          adb shell wm density 300
+          adb shell input keyevent 82
+          adb shell getprop ro.product.cpu.abilist
+          sleep 24
+          pkg=dev.kuznetz.volna.preview
+          for build in before after; do
+            adb install -r "$build"/app-arm64-v8a-release.apk
+            adb shell dumpsys package "$pkg" | grep versionName
+            for i in 0 1 2 3; do
+              adb shell am force-stop "$pkg"
+              sleep 2
+              echo "Startup $build $i"
+              timeout 55 adb shell am start -W -n "$pkg"/com.example.cross_player.MainActivity
+              sleep 3
+            done
+            adb shell dumpsys meminfo "$pkg" | grep 'TOTAL PSS'
+            adb shell am force-stop "$pkg"
+          done
