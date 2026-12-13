@@ -27,6 +27,37 @@ class MemoryLibraryStorage extends LibraryStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('resume reconciles nested additions and deletions without autoplay or idle writes', () async {
+    final root = await Directory.systemTemp.createTemp('volna-watch-');
+    addTearDown(() => root.delete(recursive: true));
+    final first = await File('${root.path}/first.mp3').create();
+    final storage = MemoryLibraryStorage(LibraryData(folders: [root.path]));
+    final player = PlayerController(
+      audioOutput: FakeAudioOutput(),
+      libraryStorage: storage,
+    );
+    addTearDown(player.dispose);
+    await player.restoreLibrary();
+    await player.rescanLibrary();
+    final cached = storage.data;
+    final revision = player.libraryRevision;
+    await player.rescanLibrary();
+    expect(storage.data, same(cached));
+    expect(player.libraryRevision, revision);
+    player.setForeground(false);
+    await first.delete();
+    await File('${root.path}/album/new.mp3').create(recursive: true);
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(player.currentTrack?.name, 'first.mp3');
+    player.setForeground(true);
+    for (var i = 0; i < 40 && storage.data == cached; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(player.tracks.single.name, 'new.mp3');
+    expect(player.isPlaying, isFalse);
+    expect(storage.data.folderCache[root.path]!.single.name, 'new.mp3');
+  });
+
   test('removing the restored file clears its resume point', () async {
     final storage = MemoryLibraryStorage(
       const LibraryData(

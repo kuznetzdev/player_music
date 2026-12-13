@@ -1,6 +1,8 @@
 package com.example.cross_player
 
 import android.net.Uri
+import android.database.ContentObserver
+import android.provider.MediaStore
 import android.media.MediaMetadataRetriever
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -24,6 +26,38 @@ class MainActivity : AudioServiceActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var pendingPicker: MethodChannel.Result? = null
+
+    private var folderObserver: ContentObserver? = null
+
+    private fun watchFolders(channel: MethodChannel, folders: List<String>) {
+        stopWatching()
+        if (folders.isEmpty()) return
+        val observer = object : ContentObserver(main) {
+            override fun onChange(selfChange: Boolean) {
+                if (folderObserver === this) channel.invokeMethod("foldersChanged", null)
+            }
+        }
+        folderObserver = observer
+        val sources = folders.map(Uri::parse).toMutableSet()
+        sources.add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+        if (Build.VERSION.SDK_INT >= 29) {
+            for (volume in MediaStore.getExternalVolumeNames(this)) {
+                sources.add(MediaStore.Audio.Media.getContentUri(volume))
+            }
+        }
+        for (uri in sources) {
+            try {
+                contentResolver.registerContentObserver(uri, true, observer)
+            } catch (error: SecurityException) {
+                Log.w(TAG, "Provider does not allow change notifications")
+            }
+        }
+    }
+
+    private fun stopWatching() {
+        folderObserver?.let { contentResolver.unregisterContentObserver(it) }
+        folderObserver = null
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -71,7 +105,13 @@ class MainActivity : AudioServiceActivity() {
                 main.post { result.success(metadata) }
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+        val media = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        media.setMethodCallHandler { call, result ->
+            if (call.method == "watchFolders") {
+                watchFolders(media, call.argument<List<String>>("folders").orEmpty())
+                result.success(null)
+                return@setMethodCallHandler
+            }
             if (call.method == "pickFolder" || call.method == "pickFiles") {
                 if (pendingPicker != null) {
                     result.error("picker_busy", "A picker is already open", null)
@@ -169,6 +209,7 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
+        stopWatching()
         io.shutdownNow()
         super.onDestroy()
     }
@@ -219,6 +260,10 @@ class MainActivity : AudioServiceActivity() {
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                 DocumentsContract.Document.COLUMN_MIME_TYPE
             ), null, null, null)?.use { cursor ->
+                if (cursor.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
+                    cursor.extras.containsKey(DocumentsContract.EXTRA_ERROR)) {
+                    throw IOException("Incomplete folder listing")
+                }
                 val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                 val nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                 val mimeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -134,4 +135,54 @@ Future<String> resolveMusicPath(String path, String name) async {
     return localPath;
   }
   return path;
+}
+
+class FolderWatcher {
+  final _subscriptions = <StreamSubscription<FileSystemEvent>>[];
+
+  void update(Iterable<String> folders, VoidCallback changed) {
+    if (Platform.isAndroid) {
+      _media.setMethodCallHandler(
+        folders.isEmpty
+            ? null
+            : (call) async {
+                if (call.method == 'foldersChanged') changed();
+              },
+      );
+      unawaited(_watchAndroid(folders.toList()));
+      return;
+    }
+    for (final subscription in _subscriptions) {
+      unawaited(subscription.cancel());
+    }
+    _subscriptions.clear();
+    if (!Platform.isWindows) return;
+    for (final path in folders) {
+      final events = Directory(path).watch(
+        recursive: true,
+        events:
+            FileSystemEvent.create |
+            FileSystemEvent.delete |
+            FileSystemEvent.move,
+      );
+      _subscriptions.add(
+        events.listen(
+          (_) => changed(),
+          onError: (Object error) {
+            debugPrint('Не удалось следить за папкой: $error');
+          },
+        ),
+      );
+    }
+  }
+
+  Future<void> _watchAndroid(List<String> folders) async {
+    try {
+      await _media.invokeMethod<void>('watchFolders', {'folders': folders});
+    } on PlatformException catch (error) {
+      debugPrint('Нет уведомлений об изменениях: $error');
+    } on MissingPluginException {
+      // The Android activity can be detached while audio keeps playing.
+    }
+  }
 }

@@ -86,6 +86,25 @@ class PlayerController extends ChangeNotifier {
   Timer? _sessionDebounce;
   Future<void> _sessionWrites = Future.value();
   int _scanRevision = 0;
+  final _watcher = FolderWatcher();
+  Timer? _refreshTimer;
+
+  bool _scanAgain = false;
+
+  void _watchFolders() {
+    _refreshTimer?.cancel();
+    _watcher.update(
+      _foreground && !_disposed ? _folders.keys : const [],
+      _scheduleRefresh,
+    );
+  }
+
+  void _scheduleRefresh() {
+    if (_disposed || !_foreground || _folders.isEmpty) return;
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer(const Duration(milliseconds: 900), rescanLibrary);
+  }
+
   Timer? _sleepTimer;
   final sleepRemaining = ValueNotifier<Duration?>(null);
   final List<String> _history = [];
@@ -198,6 +217,7 @@ class PlayerController extends ChangeNotifier {
     ];
     await _rebuildLibrary();
     await _saveLibrary();
+    _watchFolders();
     if (items.isEmpty) error = 'В выбранной папке нет аудиофайлов.';
     if (currentIndex < 0 && _tracks.isNotEmpty) currentIndex = 0;
   });
@@ -237,17 +257,50 @@ class PlayerController extends ChangeNotifier {
       _restoredPosition = position;
     }
     _notify();
+    _watchFolders();
     if (data.folders.isNotEmpty) unawaited(rescanLibrary());
   });
 
   Future<void> rescanLibrary() async {
-    final revision = ++_scanRevision;
+    _refreshTimer?.cancel();
+    if (_scanDone != null) {
+      _scanAgain = true;
+      return _scanDone!.future;
+    }
+
+    final done = _scanDone = Completer<void>();
+    try {
+      do {
+        _scanAgain = false;
+        await _scanFolders();
+      } while (_scanAgain && !_disposed && _foreground);
+    } finally {
+      _scanDone = null;
+      done.complete();
+    }
+  }
+
+  Completer<void>? _scanDone;
+
+  Future<void> _scanFolders() async {
+    final revision = _scanRevision;
     final folders = _folders.keys.toList();
     final results = <String, List<Track>>{};
     var failed = false;
     for (final folder in folders) {
+      if (_disposed || revision != _scanRevision || !_foreground) return;
       try {
         final items = await listMusicFolder(folder);
+        final old = _folders[folder];
+        if (old != null &&
+            old.length == items.length &&
+            items.indexed.every(
+              (entry) =>
+                  old[entry.$1].path == entry.$2.path &&
+                  old[entry.$1].name == entry.$2.name,
+            )) {
+          continue;
+        }
         results[folder] = [
           for (final item in items) Track(name: item.name, path: item.path),
         ];
@@ -255,14 +308,17 @@ class PlayerController extends ChangeNotifier {
         failed = true;
       }
     }
+    if (results.isEmpty && !failed) return;
     await _libraryOperation(() async {
       if (revision != _scanRevision) return;
       for (final entry in results.entries) {
         if (_folders.containsKey(entry.key)) _folders[entry.key] = entry.value;
       }
-      await _rebuildLibrary();
-      if (currentIndex < 0 && _tracks.isNotEmpty) currentIndex = 0;
-      await _saveLibrary();
+      if (results.isNotEmpty) {
+        await _rebuildLibrary();
+        if (currentIndex < 0 && _tracks.isNotEmpty) currentIndex = 0;
+        await _saveLibrary();
+      }
       if (failed) {
         error = 'Некоторые папки недоступны. Проверьте доступ и обновите библиотеку.';
       }
@@ -273,6 +329,7 @@ class PlayerController extends ChangeNotifier {
     if (!_folders.containsKey(path)) return;
     _scanRevision++;
     _folders.remove(path);
+    _watchFolders();
     await _rebuildLibrary();
     await _saveLibrary();
   });
@@ -749,6 +806,10 @@ class PlayerController extends ChangeNotifier {
   void setForeground(bool foreground) {
     if (_foreground == foreground) return;
     _foreground = foreground;
+    if (_folders.isNotEmpty) {
+      _watchFolders();
+      if (foreground) _scheduleRefresh();
+    }
     if (isPlaying) {
       _syncSpectrum();
       _schedulePoll();
@@ -915,6 +976,7 @@ class PlayerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _watchFolders();
     sleepRemaining.dispose();
     _sleepTimer?.cancel();
     _sessionDebounce?.cancel();
