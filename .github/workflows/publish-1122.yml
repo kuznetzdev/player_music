@@ -1,0 +1,24 @@
+name: Publish Volna 1.12.2
+on:
+  push:
+    branches: [publish-volna-1122]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: kuznetzdev/player_music
+    steps:
+      - name: Verify and publish signed packages from release build
+        run: |
+          gh run download 49061730956 -n cross-player-android-v1.12.2
+          mv app-arm64-v8a-release.apk Volna-1.12.2-Android-arm64.apk
+          gh api repos/kuznetzdev/player_music/actions/artifacts/16654092533/zip > Volna-1.12.2-Windows-x64.zip
+          sha256sum -c <<'SUMS'
+          5275851a70ac8cdf3087969d84841a13a185824c4d06e0828e6fa4b33878529e  Volna-1.12.2-Android-arm64.apk
+          5384b8599415f69ef6efe507f2a75673f79d84b75a676b7a0638b255afa1eb95  Volna-1.12.2-Windows-x64.zip
+          SUMS
+          gh release create v1.12.2 --verify-tag --title 'Волна 1.12.2' --notes 'Продолжайте с сохраненной позиции по нажатию. Добавляйте треки в избранное, создавайте и редактируйте плейлисты. Свайпы по обложке переключают треки. Под кнопкой с луной доступен таймер сна от 1 до 180 минут. Он ставит на паузу только играющий трек. Добавлены десять тем, полноэкранный режим и «Рельеф». Коснитесь визуализации, чтобы сменить цвет. Убраны подписи состояния и кнопка «Стоп» в системной панели Android.' Volna-1.12.2-Android-arm64.apk Volna-1.12.2-Windows-x64.zip
