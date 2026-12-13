@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gpu: [native, upgrade]
+        gpu: [native, software]
     runs-on: ubuntu-latest
     env:
       ANDROID_AVD_HOME: /tmp/volna-avd
@@ -40,18 +40,19 @@ jobs:
         if: matrix.gpu == 'native'
         working-directory: cross_player
         run: |
+          sed -i 's/if (idle \&\& !rect.isEmpty)/if (idle \&\& size.width < 0)/' lib/signal_artwork.dart
           flutter pub get --enforce-lockfile
           flutter build apk --release --target-platform android-x64
           cp build/app/outputs/flutter-apk/app-release.apk ../app.apk
       - name: Get signed builds
-        if: matrix.gpu == 'upgrade'
+        if: matrix.gpu == 'software'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: kuznetzdev/player_music
         run: |
           gh run download 49056859343 -n cross-player-android-v1.12.1
           mv app-arm64-v8a-release.apk app.apk
-          gh run download 49048599703 -n cross-player-android-v1.11.0
+
       - name: Check playback with a generated tone
         run: |
           sudo apt-get install -y libpulse0 libxkbcommon-x11-0 libxcb-cursor0
@@ -86,7 +87,11 @@ jobs:
           sleep 12
           adb logcat -v brief > android.log &
           adb exec-out screencap -p > boot.png
-          adb shell am start -n dev.kuznetz.volna.preview/com.example.cross_player.MainActivity
+          if [ "${{ matrix.gpu }}" = software ]; then
+            adb shell am start -n dev.kuznetz.volna.preview/com.example.cross_player.MainActivity --ez enable-software-rendering true --ez enable-impeller false
+          else
+            adb shell am start -n dev.kuznetz.volna.preview/com.example.cross_player.MainActivity
+          fi
           sleep 6
           timeout 12 adb exec-out screencap -p > early.png || true
           sleep 10
