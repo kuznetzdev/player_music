@@ -64,7 +64,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> _sessionWrites = Future.value();
   int _scanRevision = 0;
   Timer? _sleepTimer;
-  DateTime? sleepUntil;
+  final sleepRemaining = ValueNotifier<Duration?>(null);
   final List<String> _history = [];
   List<String> get history => List.unmodifiable(_history);
   List<String>? _collection;
@@ -312,13 +312,20 @@ class PlayerController extends ChangeNotifier {
   void setSleepTimer(Duration? value) {
     _sleepTimer?.cancel();
     _sleepTimer = null;
-    sleepUntil = null;
+    sleepRemaining.value = null;
     if (value != null && value > Duration.zero) {
-      sleepUntil = DateTime.now().add(value);
-      _sleepTimer = Timer(value, () {
-        sleepUntil = null;
+      sleepRemaining.value = value;
+      _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        final left = value - Duration(seconds: timer.tick);
+        if (left > Duration.zero) {
+          sleepRemaining.value = left;
+          return;
+        }
+        timer.cancel();
+        _sleepTimer = null;
+        sleepRemaining.value = null;
+        if (isPlaying) unawaited(pause());
         _notify();
-        unawaited(pause());
       });
     }
     _notify();
@@ -835,6 +842,7 @@ class PlayerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    sleepRemaining.dispose();
     _sleepTimer?.cancel();
     _sessionDebounce?.cancel();
     _stopPolling();

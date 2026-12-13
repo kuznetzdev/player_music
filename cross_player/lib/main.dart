@@ -23,6 +23,7 @@ import 'library_storage.dart';
 import 'player_themes.dart';
 import 'equalizer_panel.dart';
 import 'seek_bar.dart';
+import 'sleep_timer.dart';
 import 'signal_artwork.dart';
 import 'transport_controls.dart';
 import 'windows_updates.dart';
@@ -341,42 +342,6 @@ class _PlayerScreenState extends State<PlayerScreen>
         );
       }
     }
-  }
-
-  Future<void> _sleep() async {
-    final minutes = await showModalBottomSheet<int>(
-      context: context,
-      showDragHandle: true,
-      useSafeArea: true,
-      builder: (context) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-              child: Text(
-                'Таймер сна',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-            ),
-            for (final value in [15, 30, 45, 60, 90])
-              ListTile(
-                title: Text('$value мин'),
-                leading: const Icon(Icons.bedtime_outlined),
-                onTap: () => Navigator.pop(context, value),
-              ),
-            if (player.sleepUntil != null)
-              ListTile(
-                title: const Text('Отключить таймер'),
-                leading: const Icon(Icons.timer_off_outlined),
-                onTap: () => Navigator.pop(context, 0),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted || minutes == null) return;
-    player.setSleepTimer(minutes == 0 ? null : Duration(minutes: minutes));
   }
 
   late final PlayerController player;
@@ -844,37 +809,37 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
-  Widget _header({required bool shortcuts, required bool wide}) => Wrap(
-    alignment: WrapAlignment.spaceBetween,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    spacing: wide ? 12 : 8,
-    runSpacing: 12,
+  Widget _header({required bool shortcuts, required bool wide}) => Row(
+    mainAxisAlignment: MainAxisAlignment.spaceBetween,
     children: [
+      Flexible(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.graphic_eq_rounded,
+                color: _colors.primary,
+                size: wide ? 40 : 32,
+              ),
+              SizedBox(width: wide ? 10 : 7),
+              Text(
+                'Волна',
+                style: TextStyle(
+                  color: _colors.onSurface,
+
+                  fontSize: wide ? 27 : 23,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -.4,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
       Row(
         mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.graphic_eq_rounded,
-            color: _colors.primary,
-            size: wide ? 40 : 32,
-          ),
-          SizedBox(width: wide ? 10 : 7),
-          Text(
-            'Волна',
-            style: TextStyle(
-              color: _colors.onSurface,
-
-              fontSize: wide ? 27 : 23,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -.4,
-            ),
-          ),
-        ],
-      ),
-      Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 8,
         children: [
           PaletteButton(
             palette: widget.palette,
@@ -948,20 +913,12 @@ class _PlayerScreenState extends State<PlayerScreen>
   }) {
     final track = player.currentTrack;
     final isPlaying = player.isPlaying;
-    final finished =
-        player.duration > Duration.zero && player.position >= player.duration;
     final credits = [_metadata.artist, _metadata.album].nonNulls.join(' · ');
     final status = player.requestedTrackIndex != null
         ? 'Открывается выбранный трек'
         : track == null
         ? 'Добавьте музыку с устройства'
-        : credits.isNotEmpty
-        ? credits
-        : isPlaying
-        ? 'Воспроизводится'
-        : finished
-        ? 'Трек завершён'
-        : 'На паузе';
+        : credits;
 
     return Padding(
       padding: EdgeInsets.all(wide ? 12 : 0),
@@ -1008,16 +965,18 @@ class _PlayerScreenState extends State<PlayerScreen>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _trackName(track, wide: wide),
-                          const SizedBox(height: 4),
-                          Text(
-                            status,
-                            style: TextStyle(
-                              color: isPlaying
-                                  ? _colors.primary
-                                  : _colors.onSurfaceVariant,
-                              fontSize: 13,
+                          if (status.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              status,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: _colors.onSurfaceVariant,
+                                fontSize: 13,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
@@ -1076,51 +1035,44 @@ class _PlayerScreenState extends State<PlayerScreen>
                   onShuffle: player.toggleShuffle,
                 ),
                 const SizedBox(height: 12),
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
-                    TextButton.icon(
+                    IconButton(
+                      tooltip: 'Подборки',
                       onPressed: _ready
                           ? () => showCollections(context, player, _collections)
                           : null,
                       icon: const Icon(Icons.library_music_rounded),
-                      label: const Text('Подборки'),
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Таймер сна',
-                          onPressed: _sleep,
-                          icon: Icon(
-                            player.sleepUntil == null
-                                ? Icons.bedtime_outlined
-                                : Icons.bedtime_rounded,
-                            color: player.sleepUntil == null
-                                ? null
-                                : _colors.primary,
-                          ),
-                        ),
-                        VolumeButton(
-                          volume: player.volume,
-                          onVolumeChanged: player.setVolume,
-                        ),
-                        IconButton(
-                          tooltip: 'Эквалайзер',
-                          onPressed: _showEqualizer,
-                          icon: const Icon(Icons.equalizer_rounded),
-                        ),
-                      ],
+                    IconButton(
+                      tooltip: 'Таймер сна',
+                      onPressed: () => showSleepTimer(context, player),
+                      icon: player.sleepRemaining.value == null
+                          ? const Icon(Icons.bedtime_outlined)
+                          : Icon(Icons.bedtime_rounded, color: _colors.primary),
+                    ),
+                    VolumeButton(
+                      volume: player.volume,
+                      onVolumeChanged: player.setVolume,
+                    ),
+                    IconButton(
+                      tooltip: 'Эквалайзер',
+                      onPressed: _showEqualizer,
+                      icon: const Icon(Icons.equalizer_rounded),
                     ),
                   ],
                 ),
-                if (player.sleepUntil case final until?)
-                  TextButton(
-                    onPressed: _sleep,
-                    child: Text(
-                      'Пауза в ${TimeOfDay.fromDateTime(until).format(context)} · Изменить',
-                    ),
+                if (player.sleepRemaining.value != null)
+                  ValueListenableBuilder(
+                    valueListenable: player.sleepRemaining,
+                    builder: (context, left, _) => left == null
+                        ? const SizedBox.shrink()
+                        : TextButton.icon(
+                            onPressed: () => showSleepTimer(context, player),
+                            icon: const Icon(Icons.timer_outlined),
+                            label: Text(countdown(left)),
+                          ),
                   ),
               ],
             ),
@@ -1153,7 +1105,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ChoiceChip(
                     label: Text(switch (shape) {
                       SignalShape.spectrum => 'Спектр',
-                      SignalShape.spectrogram => 'Спектрограмма',
+                      SignalShape.spectrogram => 'Рельеф',
                       SignalShape.ring => 'Кольцо',
                     }),
                     selected: _view.shape == shape,
@@ -1205,7 +1157,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
-        backgroundColor: Colors.transparent,
+        showDragHandle: true,
         builder: (context) => FractionallySizedBox(
           heightFactor: .9,
           child: EqualizerPanel(player: player),
@@ -1272,7 +1224,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
-  Widget _queue({double? height}) {
+  Widget _queue({double? height}) => GestureDetector(
+    onHorizontalDragEnd: (event) {
+      final speed = event.primaryVelocity ?? 0;
+      if (speed.abs() >= 180) setState(() => _foldersOpen = speed < 0);
+    },
+    child: _libraryContent(height: height),
+  );
+
+  Widget _libraryContent({double? height}) {
     final tracks = player.tracks;
     final query = normalizeQueueSearch(_queueSearch.text);
     if (_queueMatchQuery != query || _queueRevision != player.libraryRevision) {
@@ -1305,7 +1265,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ? _colors.onPrimaryContainer
                   : _colors.onSurfaceVariant,
             ),
-            child: Text(label, textAlign: TextAlign.center),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label, textAlign: TextAlign.center),
+            ),
           ),
         ),
       );

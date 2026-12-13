@@ -168,7 +168,6 @@ class SoLoudAudioHandler extends BaseAudioHandler
       if (_player.hasPrevious) MediaControl.skipToPrevious,
       _player.isPlaying ? MediaControl.pause : MediaControl.play,
       if (_player.hasNext) MediaControl.skipToNext,
-      if (track != null) MediaControl.stop,
     ];
     final state = PlaybackState(
       controls: controls,

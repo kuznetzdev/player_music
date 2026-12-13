@@ -31,7 +31,7 @@ class PlaybackArt extends StatelessWidget {
         builder: (context) => Scaffold(
           backgroundColor: Colors.black,
           body: ListenableBuilder(
-            listenable: player,
+            listenable: Listenable.merge([player, options]),
             builder: (context, _) => PlaybackArt(
               player: player,
               options: options,
@@ -54,6 +54,7 @@ class PlaybackArt extends StatelessWidget {
       spectrum: player.audioSpectrum,
       trackKey: player.currentTrack?.path,
       shape: options.shape,
+      tint: options.tint,
       intensity: options.motion ? options.intensity : 0,
     );
     Widget control(String label, IconData icon, VoidCallback action) =>
@@ -67,91 +68,104 @@ class PlaybackArt extends StatelessWidget {
           onPressed: action,
           icon: Icon(icon, size: 21),
         );
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onHorizontalDragEnd: _swipe,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          AnimatedSwitcher(
-            duration: reduced
-                ? Duration.zero
-                : const Duration(milliseconds: 260),
-            layoutBuilder: (current, old) =>
-                Stack(fit: StackFit.expand, children: [...old, ?current]),
-            child: !full && options.cover && art != null
-                ? ColoredBox(
-                    key: ValueKey(player.currentTrack?.path),
-                    color: colors.surfaceContainerLow,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Opacity(
-                          opacity: .22,
-                          child: Image.memory(
+    final showCover = !full && options.cover && art != null;
+    return Semantics(
+      label: showCover ? null : 'Сменить цвет визуализации',
+      child: GestureDetector(
+        onTap: showCover
+            ? null
+            : () => options.change(() => options.tint = options.tint.next),
+        onVerticalDragEnd: full
+            ? (event) {
+                if ((event.primaryVelocity ?? 0) > 180) Navigator.pop(context);
+              }
+            : null,
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragEnd: _swipe,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            AnimatedSwitcher(
+              duration: reduced
+                  ? Duration.zero
+                  : const Duration(milliseconds: 260),
+              layoutBuilder: (current, old) =>
+                  Stack(fit: StackFit.expand, children: [...old, ?current]),
+              child: showCover
+                  ? ColoredBox(
+                      key: ValueKey(player.currentTrack?.path),
+                      color: colors.surfaceContainerLow,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Opacity(
+                            opacity: .22,
+                            child: Image.memory(
+                              art,
+                              fit: BoxFit.cover,
+                              cacheWidth: 24,
+                              errorBuilder: (_, _, _) =>
+                                  const SizedBox.shrink(),
+                            ),
+                          ),
+                          Image.memory(
                             art,
-                            fit: BoxFit.cover,
-                            cacheWidth: 24,
-                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                            fit: BoxFit.contain,
+                            cacheWidth: 900,
+                            errorBuilder: (_, _, _) => signal(),
+                          ),
+                        ],
+                      ),
+                    )
+                  : signal(),
+            ),
+            if (full)
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Stack(
+                    children: [
+                      Align(
+                        alignment: Alignment.topRight,
+                        child: control(
+                          'Закрыть',
+                          Icons.fullscreen_exit_rounded,
+                          () => Navigator.pop(context),
+                        ),
+                      ),
+                      if (player.currentTrack != null)
+                        Align(
+                          alignment: Alignment.bottomCenter,
+                          child: control(
+                            player.isPlaying ? 'Пауза' : 'Воспроизвести',
+                            player.isPlaying
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            player.togglePlayback,
                           ),
                         ),
-                        Image.memory(
-                          art,
-                          fit: BoxFit.contain,
-                          cacheWidth: 900,
-                          errorBuilder: (_, _, _) => signal(),
-                        ),
-                      ],
-                    ),
-                  )
-                : signal(),
-          ),
-          if (full)
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Stack(
-                  children: [
-                    Align(
-                      alignment: Alignment.topRight,
-                      child: control(
-                        'Закрыть',
-                        Icons.fullscreen_exit_rounded,
-                        () => Navigator.pop(context),
-                      ),
-                    ),
-                    if (player.currentTrack != null)
-                      Align(
-                        alignment: Alignment.bottomCenter,
-                        child: control(
-                          player.isPlaying ? 'Пауза' : 'Воспроизвести',
-                          player.isPlaying
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                          player.togglePlayback,
-                        ),
-                      ),
-                  ],
+                    ],
+                  ),
+                ),
+              )
+            else ...[
+              Positioned(
+                left: 10,
+                bottom: 10,
+                child: control(
+                  'На весь экран',
+                  Icons.fullscreen_rounded,
+                  () => _expand(context),
                 ),
               ),
-            )
-          else ...[
-            Positioned(
-              left: 10,
-              bottom: 10,
-              child: control(
-                'На весь экран',
-                Icons.fullscreen_rounded,
-                () => _expand(context),
+              Positioned(
+                right: 10,
+                bottom: 10,
+                child: control('Визуализация', Icons.tune_rounded, settings!),
               ),
-            ),
-            Positioned(
-              right: 10,
-              bottom: 10,
-              child: control('Визуализация', Icons.tune_rounded, settings!),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

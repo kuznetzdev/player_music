@@ -1,11 +1,20 @@
 import 'dart:math' as math;
-import 'dart:typed_data' as typed;
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 enum SignalShape { spectrum, spectrogram, ring }
+
+enum SignalTint {
+  theme,
+  lagoon,
+  sunset,
+  lilac,
+  frost,
+  citrus;
+
+  SignalTint get next => values[(index + 1) % values.length];
+}
 
 const _historySize = 101;
 
@@ -17,6 +26,7 @@ class SignalArtwork extends StatefulWidget {
     this.trackKey,
     this.shape = SignalShape.spectrum,
     this.intensity = 0.65,
+    this.tint = SignalTint.theme,
   });
 
   final bool playing;
@@ -24,6 +34,7 @@ class SignalArtwork extends StatefulWidget {
   final Object? trackKey;
   final SignalShape shape;
   final double intensity;
+  final SignalTint tint;
 
   @override
   State<SignalArtwork> createState() => _SignalArtworkState();
@@ -231,15 +242,43 @@ class _SignalArtworkState extends State<SignalArtwork>
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final (primary, secondary, accent) = switch (widget.tint) {
+      SignalTint.theme => (colors.primary, colors.secondary, colors.tertiary),
+      SignalTint.lagoon => (
+        const Color(0xff61ffcc),
+        const Color(0xff45b6ff),
+        const Color(0xff8b8cff),
+      ),
+      SignalTint.sunset => (
+        const Color(0xffffce77),
+        const Color(0xffff7581),
+        const Color(0xffff86dc),
+      ),
+      SignalTint.lilac => (
+        const Color(0xffefbaff),
+        const Color(0xffab80ff),
+        const Color(0xff80caff),
+      ),
+      SignalTint.frost => (
+        const Color(0xfff5fcff),
+        const Color(0xffaad7fa),
+        const Color(0xff91a8ee),
+      ),
+      SignalTint.citrus => (
+        const Color(0xffe2ff81),
+        const Color(0xff60ef9b),
+        const Color(0xff54dec4),
+      ),
+    };
     final palette = SignalArtworkPalette(
       background: Color.lerp(
         colors.surface,
         colors.surfaceContainerHighest,
         .2,
       )!,
-      primary: colors.primary,
-      secondary: colors.secondary,
-      accent: colors.tertiary,
+      primary: primary,
+      secondary: secondary,
+      accent: accent,
       foreground: colors.onSurface,
     );
     return ExcludeSemantics(
@@ -385,7 +424,7 @@ class SignalArtworkPainter extends CustomPainter {
       case SignalShape.spectrum:
         _drawSpectrum(canvas, usable);
       case SignalShape.spectrogram:
-        _drawWaterfall(canvas, rect);
+        _drawRelief(canvas, rect);
       case SignalShape.ring:
         _drawOrbit(canvas, usable);
     }
@@ -461,77 +500,64 @@ class SignalArtworkPainter extends CustomPainter {
     }
   }
 
-  // Color encodes level only. The same note keeps its brightness as it ages.
-  static final _heatCache = <(Color, Color, Color), typed.Int32List>{};
-
-  typed.Int32List get _heat {
-    final key = (palette.primary, palette.secondary, palette.accent);
-    if (!_heatCache.containsKey(key)) _heatCache.clear();
-    return _heatCache.putIfAbsent(key, () {
-      final stops = [
-        const Color(0xff090d19),
-        Color.lerp(const Color(0xff090d19), palette.secondary, .35)!,
-        palette.secondary,
-        palette.primary,
-        palette.accent,
-        const Color(0xfffff7e6),
-      ];
-      return typed.Int32List.fromList(
-        List.generate(256, (index) {
-          final t = index * (stops.length - 1) / 255;
-          return Color.lerp(
-            stops[t.floor()],
-            stops[t.ceil()],
-            t - t.floor(),
-          )!.toARGB32();
-        }),
-      );
-    });
-  }
-
-  void _drawWaterfall(Canvas canvas, Rect area) {
-    if (area.isEmpty || bands.length < 2) return;
-    final frames = history.isEmpty ? [bands] : history;
-    final count = bands.length;
-    final dx = area.width / (_historySize - 1);
-    final dy = area.height / (count - 1);
-    // A continuous strip interpolates between samples in both dimensions.
-    final length = frames.length * (2 * count + 2);
-    final positions = typed.Float32List(length * 2);
-    final colors = typed.Int32List(length);
-    var vertex = 0;
-    final heat = _heat;
-    void put(double x, int band, List<double> frame) {
-      positions[2 * vertex] = x;
-      positions[2 * vertex + 1] = area.bottom - band * dy;
-      colors[vertex++] = heat[(frame[band].clamp(0.0, 1.0) * 255).round()];
-    }
-
-    for (var i = 0; i < frames.length; i++) {
-      final current = frames[i];
-      final previous = i == 0 ? current : frames[i - 1];
-      final x = history.isEmpty
-          ? area.left
-          : area.right - (i + historyOffset) * dx;
-      final right = i == 0 ? area.right : x + dx;
-      // Repeated endpoints separate adjacent strips without diagonal seams.
-      put(right, 0, previous);
-      for (var band = 0; band < count; band++) {
-        put(right, band, previous);
-        put(x, band, current);
+  // The front ridge is live. Older spectra recede over four seconds.
+  void _drawRelief(Canvas canvas, Rect area) {
+    if (area.isEmpty || bands.isEmpty) return;
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round;
+    final fill = Paint();
+    for (var layer = 20; layer >= 0; layer--) {
+      final age = layer * 5 - historyOffset;
+      if (layer > 0 && age >= history.length) continue;
+      final depth = layer / 20;
+      final width = area.width * (.94 - .34 * depth);
+      final left = area.center.dx - width / 2;
+      final base = area.height * (.83 - .49 * depth);
+      final scale = area.height * (.56 - .28 * depth);
+      final pitch = width / (bands.length + 1);
+      final a = layer == 0 ? bands : history[age.floor()];
+      final b = layer == 0
+          ? bands
+          : history[math.min(age.ceil(), history.length - 1)];
+      final mix = age - age.floor();
+      final curve = Path()..moveTo(left, base);
+      var x = left;
+      var y = base;
+      for (var i = 0; i < bands.length; i++) {
+        final nextX = left + (i + 1) * pitch;
+        final level = a[i] + (b[i] - a[i]) * mix;
+        final nextY = base - math.sqrt(level) * scale;
+        curve.quadraticBezierTo(x, y, (x + nextX) / 2, (y + nextY) / 2);
+        x = nextX;
+        y = nextY;
       }
-      put(x, count - 1, current);
+      curve.quadraticBezierTo(x, y, left + width, base);
+      final color = Color.lerp(palette.primary, palette.secondary, depth)!;
+      final crest = layer == 0 ? Color.lerp(color, Colors.white, .32)! : color;
+      final bounds = Rect.fromLTWH(left, base - scale, width, scale);
+      fill.shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          crest.withValues(alpha: .32 * (1 - depth)),
+          const Color(0xff0c1121).withValues(alpha: .82),
+        ],
+      ).createShader(bounds);
+      canvas.drawPath(curve, fill);
+      line
+        ..strokeWidth = layer == 0 ? 2.2 : 1.35 - .6 * depth
+        ..shader = LinearGradient(
+          colors: [
+            crest.withValues(alpha: 0),
+            crest.withValues(alpha: 1 - .89 * depth),
+            crest.withValues(alpha: 1 - .89 * depth),
+            crest.withValues(alpha: 0),
+          ],
+          stops: const [0, .12, .88, 1],
+        ).createShader(bounds);
+      canvas.drawPath(curve, line);
     }
-    final mesh = ui.Vertices.raw(
-      ui.VertexMode.triangleStrip,
-      positions,
-      colors: colors,
-    );
-    canvas.save();
-    canvas.clipRect(area);
-    canvas.drawVertices(mesh, BlendMode.dst, Paint());
-    canvas.restore();
-    mesh.dispose();
   }
 
   void _drawOrbit(Canvas canvas, Rect area) {

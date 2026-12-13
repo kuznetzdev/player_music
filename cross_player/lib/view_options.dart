@@ -8,6 +8,7 @@ import 'signal_artwork.dart';
 
 class ViewOptions extends ChangeNotifier {
   SignalShape shape = SignalShape.spectrum;
+  SignalTint tint = SignalTint.theme;
   double intensity = .65;
   bool motion = true;
   bool cover = true;
@@ -23,6 +24,10 @@ class ViewOptions extends ChangeNotifier {
     try {
       final data = jsonDecode(await (await _file()).readAsString());
       if (_edited || data is! Map) return;
+      tint = SignalTint.values.firstWhere(
+        (v) => v.name == data['tint'],
+        orElse: () => SignalTint.theme,
+      );
       shape = SignalShape.values.firstWhere(
         (value) => value.name == data['shape'],
         orElse: () => SignalShape.spectrum,
@@ -52,6 +57,7 @@ class ViewOptions extends ChangeNotifier {
         await temp.writeAsString(
           jsonEncode({
             'shape': shape.name,
+            'tint': tint.name,
             'intensity': intensity,
             'motion': motion,
             'cover': cover,

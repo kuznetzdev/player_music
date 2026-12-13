@@ -80,12 +80,15 @@ void main() {
     final controls = find.byType(TransportControls);
     final controlsPosition = tester.getTopLeft(controls);
     expect(artwork().shape, SignalShape.spectrum);
+    await tester.tap(find.byType(SignalArtwork));
+    await tester.pump();
+    expect(artwork().tint, SignalTint.lagoon);
     await tester.tap(find.byTooltip('Визуализация'));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
     expect(tester.getTopLeft(controls), controlsPosition);
     expect(find.byType(ChoiceChip), findsNWidgets(3));
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Спектрограмма'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Рельеф'));
     await tester.pumpAndSettle();
     expect(artwork().shape, SignalShape.spectrogram);
     await tester.tap(find.widgetWithText(ChoiceChip, 'Кольцо'));

@@ -294,9 +294,14 @@ Future<void> showCollections(
   BuildContext context,
   PlayerController player,
   MusicCollections collections,
-) => Navigator.of(context).push(
-  MaterialPageRoute<void>(
-    builder: (_) => _CollectionsPage(player: player, collections: collections),
+) => showModalBottomSheet<void>(
+  context: context,
+  useSafeArea: true,
+  isScrollControlled: true,
+  showDragHandle: true,
+  builder: (_) => FractionallySizedBox(
+    heightFactor: .87,
+    child: _CollectionsPage(player: player, collections: collections),
   ),
 );
 
@@ -311,6 +316,11 @@ class _CollectionsPage extends StatelessWidget {
     child: Scaffold(
       appBar: AppBar(
         title: const Text('Моя музыка'),
+        leading: IconButton(
+          tooltip: 'Свернуть',
+          onPressed: () => Navigator.pop(context),
+          icon: const Icon(Icons.keyboard_arrow_down_rounded),
+        ),
         bottom: const TabBar(
           isScrollable: true,
           tabs: [

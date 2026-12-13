@@ -10,7 +10,7 @@ enum PlayerPalette {
   mist('Туман'),
   sand('Песок'),
   blossom('Цветение'),
-  frost('Инеи'),
+  frost('Иней'),
   system('Как в системе');
 
   const PlayerPalette(this.label);
