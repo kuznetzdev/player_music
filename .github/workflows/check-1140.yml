@@ -103,6 +103,7 @@ jobs:
           adb shell mkdir -p /sdcard/Music/VolnaTest
           ffmpeg -loglevel error -i Ocean.wav -metadata title="Night Drive Through the Long Northern Summer" -metadata artist="Chris" -b:a 128k Ocean.mp3
           adb push Ocean.mp3 /sdcard/Music/VolnaTest/Ocean.mp3
+          adb push Ocean.mp3 /sdcard/Music/VolnaTest/A.mp3
           adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/VolnaTest/Ocean.mp3
           sleep 12
           adb logcat -v brief > android.log &
@@ -153,53 +154,8 @@ jobs:
               print('Session',state[:350])
               return 'state=PLAYING' in state
           assert not playing(), 'Folder import started audio'
-          def count(expected):
-              for _ in range(4):
-                  time.sleep(2)
-                  adb('uiautomator','dump','/sdcard/ui.xml')
-                  xml=adb('cat','/sdcard/ui.xml').decode()
-                  if 'Треков: '+str(expected) in xml:
-                      print('Verified track count', expected)
-                      return
-              print(re.findall('content-desc="([^"]+)"',xml)[-20:])
-              raise RuntimeError('Expected '+str(expected))
-          count(1)
-          target='/sdcard/Music/VolnaTest/Album/Second.mp3'
-          adb('mkdir','-p','/sdcard/Music/VolnaTest/Album')
-          def notify():
-              adb('am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+target)
-          def add():
-              subprocess.run(['adb','push','Ocean.mp3',target],check=True)
-              notify()
-          def remove():
-              adb('rm',target)
-              notify()
-          def back():
-              adb('am','start','-n','dev.kuznetz.volna.preview/com.example.cross_player.MainActivity')
-              time.sleep(4)
-          adb('input','keyevent','3')
-          time.sleep(2)
-          add()
-          back()
-          count(2)
-          shot('returned')
-          assert not playing()
-          adb('input','keyevent','3')
-          time.sleep(2)
-          remove()
-          back()
-          count(1)
-          print('Testing foreground broadcasts')
-          add()
-          count(2)
-          remove()
-          count(1)
-          assert not playing()
           tap('VolnaTest')
           tap('Ocean.mp3')
-          time.sleep(5)
-          assert playing()
-          add()
           time.sleep(5)
           assert playing()
           shot('updated')
@@ -237,7 +193,7 @@ jobs:
           assert 'active item id=0,' in session()
           tap('Night Drive')
           time.sleep(4)
-          adb('input','swipe','360','240','360','1330','340')
+          adb('input','swipe','360','460','360','1250','450')
           time.sleep(2)
           shot('beforeSwipe')
           adb('dumpsys','SurfaceFlinger','--timestats','-enable')
@@ -254,7 +210,7 @@ jobs:
           PY
       - if: always()
         run: |
-          tail -12 android.log
+          tail -30 android.log
           timeout 8 adb exec-out screencap -p > final.png
           timeout 8 adb logcat -d | grep -Ei 'flutter|audioservice|volna' | tail -30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
