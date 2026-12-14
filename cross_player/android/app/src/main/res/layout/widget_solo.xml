@@ -1,0 +1,7 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/panel"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@android:color/transparent" android:gravity="center" android:orientation="vertical">
+        <ImageView android:id="@+id/play" android:layout_width="48dp" android:layout_height="48dp"
+            android:background="@drawable/widget_disc" android:scaleType="centerInside"
+            android:contentDescription="Воспроизвести" android:src="@drawable/widget_play"/>
+</LinearLayout>

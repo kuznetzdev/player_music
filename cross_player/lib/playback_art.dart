@@ -70,7 +70,7 @@ class PlaybackArt extends StatelessWidget {
     final showCover = !full && options.cover && art != null;
     return Semantics(
       label: showCover ? null : 'Сменить цвет визуализации',
-      child: _TrackSwipe(
+      child: PlayerSwipe.tracks(
         player: player,
         child: GestureDetector(
           onTap: showCover
@@ -100,8 +100,10 @@ class PlaybackArt extends StatelessWidget {
                     child: child,
                   ),
                 ),
-                layoutBuilder: (current, old) =>
-                    Stack(fit: StackFit.expand, children: [...old, ?current]),
+                layoutBuilder: (current, old) => Stack(
+                  fit: StackFit.expand,
+                  children: [if (old.isNotEmpty) old.last, ?current],
+                ),
                 child: showCover
                     ? ColoredBox(
                         key: ObjectKey(art),
@@ -183,25 +185,36 @@ class PlaybackArt extends StatelessWidget {
   }
 }
 
-class _TrackSwipe extends StatefulWidget {
-  const _TrackSwipe({required this.player, required this.child});
-  final PlayerController player;
+class PlayerSwipe extends StatefulWidget {
+  const PlayerSwipe({super.key, required this.onSwipe, required this.child});
+
+  factory PlayerSwipe.tracks({
+    required PlayerController player,
+    required Widget child,
+  }) {
+    return PlayerSwipe(
+      onSwipe: (left) {
+        if (left && player.hasNext) player.next();
+        if (!left && player.hasPrevious) player.previous();
+      },
+      child: child,
+    );
+  }
+
+  final ValueChanged<bool> onSwipe;
   final Widget child;
 
   @override
-  State<_TrackSwipe> createState() => _TrackSwipeState();
+  State<PlayerSwipe> createState() => _PlayerSwipeState();
 }
 
-class _TrackSwipeState extends State<_TrackSwipe> {
+class _PlayerSwipeState extends State<PlayerSwipe> {
   double _distance = 0;
 
   void _finish(DragEndDetails event) {
     final speed = event.primaryVelocity ?? 0;
     if (_distance.abs() < 56 && speed.abs() < 180) return;
-    final offset = _distance.abs() >= 56 ? _distance : speed;
-    final player = widget.player;
-    if (offset < 0 && player.hasNext) player.next();
-    if (offset > 0 && player.hasPrevious) player.previous();
+    widget.onSwipe((_distance.abs() >= 56 ? _distance : speed) < 0);
   }
 
   @override

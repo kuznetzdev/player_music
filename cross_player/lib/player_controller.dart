@@ -785,7 +785,11 @@ class PlayerController extends ChangeNotifier {
     return null;
   }
 
-  Future<void> seek(Duration value) => _run(() async {
+  Future<void> seek(Duration value) => _run(() => _seek(value));
+
+  Future<void> skipBy(Duration delta) => _run(() => _seek(position + delta));
+
+  Future<void> _seek(Duration value) async {
     if (currentTrack == null) return;
     final bounded = value < Duration.zero
         ? Duration.zero
@@ -801,7 +805,7 @@ class PlayerController extends ChangeNotifier {
     _scheduleSessionSave();
     _setAudioSpectrum(const []);
     _notify();
-  });
+  }
 
   void setForeground(bool foreground) {
     if (_foreground == foreground) return;

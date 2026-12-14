@@ -8,6 +8,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'slow library swipes change tabs once, vertical scrolling keeps selection',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(const WaveApp());
+      await tester.tap(find.byTooltip('Мои папки'));
+      await tester.pumpAndSettle();
+      Future<void> drag(String label, Offset delta) async {
+        await tester.timedDrag(
+          find.text(label),
+          delta,
+          const Duration(milliseconds: 900),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await drag('Треки · 0', const Offset(120, 2));
+      expect(find.text('Добавить папку'), findsNothing);
+      await drag('Папки · 0', const Offset(-120, 1));
+      expect(find.text('Добавить папку'), findsOneWidget);
+      await drag('Треки · 0', const Offset(5, 90));
+      expect(find.text('Добавить папку'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('Library shortcut opens folders on a narrow phone', (
     tester,
   ) async {

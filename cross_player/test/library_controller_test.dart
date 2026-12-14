@@ -27,6 +27,26 @@ class MemoryLibraryStorage extends LibraryStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('rapid widget jumps accumulate, clamp and preserve pause', () async {
+    final player = PlayerController(
+      audioOutput: FakeAudioOutput(),
+      libraryStorage: MemoryLibraryStorage(
+        const LibraryData(files: [(name: 'Talk', path: '/talk')]),
+        const SessionData(currentPath: '/talk', durationMs: 35000),
+      ),
+    );
+    addTearDown(player.dispose);
+    await player.restoreLibrary();
+    const step = Duration(seconds: 15);
+    await Future.wait([player.skipBy(step), player.skipBy(step)]);
+    expect(player.position.inSeconds, 30);
+    await player.skipBy(step);
+    expect(player.position.inSeconds, 35);
+    await player.skipBy(const Duration(seconds: -45));
+    expect(player.position, Duration.zero);
+    expect(player.isPlaying, isFalse);
+  });
+
   test('resume reconciles nested additions and deletions without autoplay or idle writes', () async {
     final root = await Directory.systemTemp.createTemp('volna-watch-');
     addTearDown(() => root.delete(recursive: true));

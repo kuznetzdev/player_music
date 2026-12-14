@@ -11,6 +11,10 @@ Future<void> connectWidgets(PlayerController player) async {
     switch (command) {
       case 'toggle':
         await player.togglePlayback();
+      case 'rewind':
+        await player.skipBy(const Duration(seconds: -15));
+      case 'forward':
+        await player.skipBy(const Duration(seconds: 15));
       case 'previous':
         await player.previous();
       case 'next':

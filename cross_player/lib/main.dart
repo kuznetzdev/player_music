@@ -346,7 +346,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _onScroll() {
-    final show = _scroll.offset > 295 && MediaQuery.sizeOf(context).width < 760;
+    final show =
+        _scroll.offset > (_mini ? 260 : 295) &&
+        MediaQuery.sizeOf(context).width < 760;
     if (show != _mini) setState(() => _mini = show);
   }
 
@@ -575,54 +577,60 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Widget _screen(bool shortcuts) => Scaffold(
-    bottomNavigationBar: !_mini
+    bottomNavigationBar: !_mini || MediaQuery.sizeOf(context).width >= 760
         ? null
         : ListenableBuilder(
             listenable: player,
             builder: (context, _) {
               final track = player.currentTrack;
               if (track == null) return const SizedBox.shrink();
-              return Material(
-                color: _colors.surfaceContainerHigh,
-                child: SafeArea(
-                  top: false,
-                  child: ListTile(
-                    onTap: () => _scroll.animateTo(
-                      0,
-                      duration: Duration(
-                        milliseconds: MediaQuery.disableAnimationsOf(context)
-                            ? 1
-                            : 250,
+              return PlayerSwipe.tracks(
+                player: player,
+                child: Material(
+                  color: _colors.surfaceContainerHigh,
+                  child: SafeArea(
+                    top: false,
+                    child: ListTile(
+                      onTap: () => _scroll.animateTo(
+                        0,
+                        duration: Duration(
+                          milliseconds: MediaQuery.disableAnimationsOf(context)
+                              ? 1
+                              : 250,
+                        ),
+                        curve: Curves.easeOut,
                       ),
-                      curve: Curves.easeOut,
-                    ),
-                    leading: Icon(
-                      Icons.keyboard_arrow_up_rounded,
-                      color: _colors.primary,
-                    ),
-                    title: Text(
-                      _metadata.title ?? p.basenameWithoutExtension(track.name),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: player.isPlaying ? 'Пауза' : 'Воспроизвести',
-                          onPressed: player.togglePlayback,
-                          icon: Icon(
-                            player.isPlaying
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
+                      leading: Icon(
+                        Icons.keyboard_arrow_up_rounded,
+                        color: _colors.primary,
+                      ),
+                      title: Text(
+                        _metadata.title ??
+                            p.basenameWithoutExtension(track.name),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: player.isPlaying
+                                ? 'Пауза'
+                                : 'Воспроизвести',
+                            onPressed: player.togglePlayback,
+                            icon: Icon(
+                              player.isPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                            ),
                           ),
-                        ),
-                        IconButton(
-                          tooltip: 'Следующий трек',
-                          onPressed: player.hasNext ? player.next : null,
-                          icon: const Icon(Icons.skip_next_rounded),
-                        ),
-                      ],
+                          IconButton(
+                            tooltip: 'Следующий трек',
+                            onPressed: player.hasNext ? player.next : null,
+                            icon: const Icon(Icons.skip_next_rounded),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -633,12 +641,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       child: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 760;
-          final artworkHeight = (constraints.maxHeight * (wide ? .44 : .31))
+          // Showing the mini-player must not resize content above the scroll offset.
+          final available = wide
+              ? constraints.maxHeight
+              : MediaQuery.sizeOf(context).height -
+                    MediaQuery.viewPaddingOf(context).vertical;
+          final artworkHeight = (available * (wide ? .44 : .31))
               .clamp(140.0, wide ? 320.0 : 284.0)
               .toDouble();
-          final queueHeight = (constraints.maxHeight - 140)
-              .clamp(290.0, 532.0)
-              .toDouble();
+          final queueHeight = (available - 140).clamp(290.0, 532.0).toDouble();
           return Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1192),
@@ -1197,26 +1208,12 @@ class _PlayerScreenState extends State<PlayerScreen>
         curve: Curves.easeOutCubic,
         alignment: Alignment.centerLeft,
         child: AnimatedSwitcher(
-          layoutBuilder: (current, previous) => Stack(
-            alignment: Alignment.centerLeft,
-            children: [
-              for (final child in previous)
-                Positioned(left: 0, right: 0, child: child),
-              ?current,
-            ],
-          ),
-          duration: reduced ? Duration.zero : const Duration(milliseconds: 320),
+          layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
+          duration: reduced ? Duration.zero : const Duration(milliseconds: 180),
           switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeOutCubic,
           transitionBuilder: (child, animation) => FadeTransition(
-            opacity: animation,
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0, .16),
-                end: Offset.zero,
-              ).animate(animation),
-              child: child,
-            ),
+            opacity: Tween<double>(begin: .55, end: 1).animate(animation),
+            child: child,
           ),
           child: Column(
             key: ValueKey((track?.path, title, status)),
@@ -1253,10 +1250,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
-  Widget _queue({double? height}) => GestureDetector(
-    onHorizontalDragEnd: (event) {
-      final speed = event.primaryVelocity ?? 0;
-      if (speed.abs() >= 180) setState(() => _foldersOpen = speed < 0);
+  Widget _queue({double? height}) => PlayerSwipe(
+    onSwipe: (left) {
+      if (left != _foldersOpen) setState(() => _foldersOpen = left);
     },
     child: _libraryContent(height: height),
   );

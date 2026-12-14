@@ -1,0 +1,33 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/panel"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_panel" android:gravity="center" android:orientation="vertical">
+    <LinearLayout android:orientation="vertical" android:gravity="center_vertical"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:paddingLeft="18dp" android:paddingRight="18dp">
+        <TextView android:id="@+id/song" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_weight="1" android:gravity="bottom"
+            android:maxLines="2" android:ellipsize="end" android:textStyle="bold"
+            android:textSize="17sp" android:textColor="#FFFFFF" android:text="Волна"/>
+        <TextView android:id="@+id/artist" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end"
+            android:textSize="13sp" android:textColor="#C9CDE6" android:text="Открыть плеер"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="60dp"
+        android:orientation="horizontal" android:gravity="center">
+        <ImageView android:id="@+id/prev" android:layout_width="48dp" android:layout_height="48dp"
+            android:scaleType="centerInside"
+            android:contentDescription="Предыдущий трек" android:src="@drawable/widget_prev"/>
+        <TextView android:id="@+id/rewind" android:layout_width="48dp" android:layout_height="48dp"
+            android:text="−15" android:textColor="#89EBD5" android:textStyle="bold" android:textSize="15sp"
+            android:gravity="center" android:contentDescription="Назад на 15 секунд"/>
+        <ImageView android:id="@+id/play" android:layout_width="48dp" android:layout_height="48dp"
+            android:background="@drawable/widget_disc" android:scaleType="centerInside"
+            android:contentDescription="Воспроизвести" android:src="@drawable/widget_play"/>
+        <TextView android:id="@+id/forward" android:layout_width="48dp" android:layout_height="48dp"
+            android:text="+15" android:textColor="#89EBD5" android:textStyle="bold" android:textSize="15sp"
+            android:gravity="center" android:contentDescription="Вперед на 15 секунд"/>
+        <ImageView android:id="@+id/next" android:layout_width="48dp" android:layout_height="48dp"
+            android:scaleType="centerInside"
+            android:contentDescription="Следующий трек" android:src="@drawable/widget_next"/>
+    </LinearLayout>
+</LinearLayout>

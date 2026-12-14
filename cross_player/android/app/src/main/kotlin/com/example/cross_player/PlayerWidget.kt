@@ -12,15 +12,25 @@ import android.widget.RemoteViews
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodChannel
 
+class SoloWidget : PlayerWidget()
+class CardWidget : PlayerWidget()
+class TalkWidget : PlayerWidget()
 class SmallWidget : PlayerWidget()
 class WideWidget : PlayerWidget()
 
 open class PlayerWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        render(context, this is WideWidget, manager, ids)
+        render(context, layouts.getValue(javaClass), manager, ids)
     }
 
     companion object {
+        private val layouts = mapOf<Class<out PlayerWidget>, Int>(
+            SoloWidget::class.java to R.layout.widget_solo,
+            SmallWidget::class.java to R.layout.widget_small,
+            WideWidget::class.java to R.layout.widget_wide,
+            CardWidget::class.java to R.layout.widget_card,
+            TalkWidget::class.java to R.layout.widget_talk
+        )
         var channel: MethodChannel? = null
         var pending: String? = null
         private var song = "Волна"
@@ -32,26 +42,35 @@ open class PlayerWidget : AppWidgetProvider() {
             artist = subtitle?.take(256) ?: "Открыть плеер"
             playing = active
             val manager = AppWidgetManager.getInstance(context) ?: return
-            for (provider in listOf(SmallWidget::class.java, WideWidget::class.java)) {
+            for ((provider, layout) in layouts) {
                 val ids = manager.getAppWidgetIds(ComponentName(context, provider))
-                if (ids.isNotEmpty()) render(context, provider == WideWidget::class.java, manager, ids)
+                if (ids.isNotEmpty()) render(context, layout, manager, ids)
             }
         }
 
-        private fun render(context: Context, wide: Boolean, manager: AppWidgetManager, ids: IntArray) {
-            val views = RemoteViews(context.packageName, if (wide) R.layout.widget_wide else R.layout.widget_small)
+        private fun render(context: Context, layout: Int, manager: AppWidgetManager, ids: IntArray) {
+            val views = RemoteViews(context.packageName, layout)
             val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             val open = Intent(context, MainActivity::class.java)
             views.setOnClickPendingIntent(R.id.panel, PendingIntent.getActivity(context, 0, open, flags))
-            if (wide) {
+            if (layout != R.layout.widget_small && layout != R.layout.widget_solo) {
                 views.setTextViewText(R.id.song, song)
                 views.setTextViewText(R.id.artist, artist)
             }
             views.setImageViewResource(R.id.play, if (playing) R.drawable.widget_pause else R.drawable.widget_play)
             views.setContentDescription(R.id.play, if (playing) "Пауза" else "Воспроизвести")
-            for ((id, action) in listOf(R.id.prev to "previous", R.id.play to "toggle", R.id.next to "next")) {
+            fun bind(id: Int, action: String) {
                 val intent = Intent(context, WidgetControlActivity::class.java).setAction(action)
                 views.setOnClickPendingIntent(id, PendingIntent.getActivity(context, id, intent, flags))
+            }
+            bind(R.id.play, "toggle")
+            if (layout != R.layout.widget_solo) {
+                bind(R.id.prev, "previous")
+                bind(R.id.next, "next")
+            }
+            if (layout == R.layout.widget_talk) {
+                bind(R.id.rewind, "rewind")
+                bind(R.id.forward, "forward")
             }
             manager.updateAppWidget(ids, views)
         }
