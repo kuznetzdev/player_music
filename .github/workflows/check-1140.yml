@@ -33,13 +33,14 @@ jobs:
         run: |
           sudo apt-get install -y ffmpeg libpulse0 libxkbcommon-x11-0 libxcb-cursor0
           adb start-server
-          "$ANDROID_HOME/emulator/emulator" -avd phone -cores 4 -no-window -no-snapshot -no-audio -gpu swiftshader -no-boot-anim &
+          "$ANDROID_HOME/emulator/emulator" -avd phone -cores 2 -memory 3072 -no-window -no-snapshot -no-audio -gpu swiftshader -no-boot-anim &
           sleep 5
           kill -0 $!
           timeout 90 adb wait-for-device
           timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
           adb shell wm size 720x1440
           adb shell wm density 300
+          adb shell svc power stayon true
           adb shell input keyevent 82
           adb shell getprop ro.product.cpu.abilist
           adb install app-arm64-v8a-release.apk
