@@ -1,0 +1,30 @@
+name: Publish Volna 1.14.0
+on:
+  push:
+    branches: [publish-volna-1140]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: kuznetzdev/player_music
+    steps:
+      - name: Verify and publish signed packages from release build
+        run: |
+          gh run download 49183217918 -n cross-player-android-v1.14.0
+          mv app-arm64-v8a-release.apk Volna-1.14.0-Android-arm64.apk
+          gh api repos/kuznetzdev/player_music/actions/artifacts/16704433758/zip > Volna-1.14.0-Windows-x64.zip
+          gh run download 49186360856 -n emulator -D screenshots
+          mv screenshots/widgets.png Volna-1.14.0-Widgets.png
+          sha256sum -c <<'SUMS'
+          a627090be0533173a6820f6a24251f88f1a39db24fd3ca427a32c2358e562a30  Volna-1.14.0-Widgets.png
+          bec39a363a1e0e3e91abdc370024f213c651344cef7e951f4f2428e3cf80bce3  Volna-1.14.0-Android-arm64.apk
+          8e0c5a1d2fa096a2c7e75397eab17f1ecbf27881c0aba1d5502840f5109b5cc3  Volna-1.14.0-Windows-x64.zip
+          SUMS
+          gh release create v1.14.0 --verify-tag --title 'Волна 1.14.0' --notes 'Три новых виджета Android — «Пуск», «Карточка» и «Подкаст» с перемоткой на 15 секунд. На мини-плеере можно переключать треки свайпами. В библиотеке работают медленные и быстрые свайпы. При смене треков предыдущие названия больше не накладываются на новое.' Volna-1.14.0-Android-arm64.apk Volna-1.14.0-Windows-x64.zip Volna-1.14.0-Widgets.png
+          gh api repos/kuznetzdev/player_music/releases/latest > release.json
+          jq '{tag_name,assets:[.assets[]|{browser_download_url,digest}]}' release.json
+          jq -e '.tag_name=="v1.14.0" and ([.assets[].digest]|sort)==(["sha256:bec39a363a1e0e3e91abdc370024f213c651344cef7e951f4f2428e3cf80bce3","sha256:8e0c5a1d2fa096a2c7e75397eab17f1ecbf27881c0aba1d5502840f5109b5cc3","sha256:a627090be0533173a6820f6a24251f88f1a39db24fd3ca427a32c2358e562a30"]|sort)' release.json
