@@ -219,5 +219,5 @@ jobs:
           $android = "Volna-$version-Android-arm64.apk"
           Compress-Archive -Path 'cross_player/build/windows/x64/runner/Release/*' -DestinationPath $windows
           Copy-Item 'cross_player/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk' $android
-          gh release create $env:RELEASE_TAG $windows $android --verify-tag --title "Волна $version" --notes "Исправлено направление шкалы воспроизведения."
+          gh release create $env:RELEASE_TAG $windows $android --verify-tag --title "Волна $version" --generate-notes
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }

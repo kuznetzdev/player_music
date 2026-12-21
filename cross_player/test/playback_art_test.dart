@@ -11,6 +11,43 @@ import 'library_controller_test.dart' show MemoryLibraryStorage;
 import 'player_controller_test.dart' show FakeAudioOutput;
 
 void main() {
+  testWidgets('drag preview returns to center and reports one swipe', (
+    tester,
+  ) async {
+    final swipes = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 300,
+              height: 160,
+              child: PlayerSwipe(
+                previewDrag: true,
+                onSwipe: swipes.add,
+                child: const ColoredBox(color: Colors.blue),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PlayerSwipe)),
+    );
+    await gesture.moveBy(const Offset(-30, 0));
+    await gesture.moveBy(const Offset(-60, 0));
+    await tester.pump();
+    expect(swipes, isEmpty);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(swipes, [true]);
+    final preview = tester.widget<AnimatedContainer>(
+      find.byType(AnimatedContainer),
+    );
+    expect(preview.transform!.storage[12], 0);
+  });
+
   testWidgets('slow horizontal drags switch once, short drags do not', (
     tester,
   ) async {

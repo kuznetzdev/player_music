@@ -578,7 +578,7 @@ class _TrackList extends StatelessWidget {
       final path = paths[index];
       final track = byPath[path];
       return ListTile(
-        key: ValueKey('$index:$path'),
+        key: ValueKey(path),
         leading: Icon(
           track == null ? Icons.music_off_outlined : Icons.music_note,
         ),
@@ -600,13 +600,28 @@ class _TrackList extends StatelessWidget {
                   start: available.indexOf(path),
                 );
               },
-        trailing: onRemove == null
-            ? null
-            : IconButton(
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (onRemove != null)
+              IconButton(
                 tooltip: 'Удалить',
                 icon: const Icon(Icons.close),
                 onPressed: () => onRemove!(path),
               ),
+            if (editable)
+              ReorderableDragStartListener(
+                index: index,
+                child: const SizedBox.square(
+                  dimension: 48,
+                  child: Tooltip(
+                    message: 'Перетащить трек',
+                    child: Icon(Icons.drag_handle_rounded),
+                  ),
+                ),
+              ),
+          ],
+        ),
       );
     }
 
@@ -624,6 +639,7 @@ class _TrackList extends StatelessWidget {
         Expanded(
           child: editable
               ? ReorderableListView.builder(
+                  buildDefaultDragHandles: false,
                   itemCount: paths.length,
                   onReorderItem: (oldIndex, newIndex) {
                     final next = paths.toList();

@@ -1337,7 +1337,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final content = tracks.isEmpty
         ? const _EmptyQueue()
         : query.isNotEmpty && _queueMatches.isEmpty
-        ? const _NoQueueSearchResults()
+        ? _NoQueueSearchResults(onClear: _clearQueueSearch)
         : height == null
         ? Padding(
             padding: const EdgeInsets.fromLTRB(0, 8, 0, 12),
@@ -1381,8 +1381,12 @@ class _PlayerScreenState extends State<PlayerScreen>
       child: TextField(
         controller: _queueSearch,
         focusNode: _queueSearchFocus,
-        onChanged: (_) => setState(() {}),
+        onChanged: (_) {
+          if (_queueScroll.hasClients) _queueScroll.jumpTo(0);
+          setState(() {});
+        },
         textInputAction: TextInputAction.search,
+        onSubmitted: (_) => _queueSearchFocus.unfocus(),
         decoration: InputDecoration(
           hintText: 'Поиск по трекам',
           prefixIcon: const Icon(Icons.search),
@@ -1391,7 +1395,10 @@ class _PlayerScreenState extends State<PlayerScreen>
               : IconButton(
                   tooltip: 'Очистить поиск',
                   icon: const Icon(Icons.clear),
-                  onPressed: _clearQueueSearch,
+                  onPressed: () {
+                    _clearQueueSearch();
+                    _queueSearchFocus.requestFocus();
+                  },
                 ),
           isDense: true,
           filled: true,
@@ -1517,25 +1524,51 @@ String _searchName(Track track) =>
     _searchNames[track] ??= normalizeQueueSearch(track.name);
 
 List<int> queueSearchIndices(List<Track> tracks, String normalizedQuery) {
-  final words = normalizedQuery.split(' ');
-  return [
-    for (final (index, track) in tracks.indexed)
-      if (normalizedQuery.isEmpty || words.every(_searchName(track).contains))
-        index,
-  ];
+  if (normalizedQuery.isEmpty) return List.generate(tracks.length, (i) => i);
+  final words = normalizedQuery.split(' ').where((word) => word.isNotEmpty);
+  final matches = <(int, int)>[];
+  for (final (index, track) in tracks.indexed) {
+    final name = _searchName(track);
+    if (!words.every(name.contains)) continue;
+    final score = name == normalizedQuery
+        ? 0
+        : name.startsWith(normalizedQuery)
+        ? 1
+        : words.every(
+            (word) => name.split(' ').any((part) => part.startsWith(word)),
+          )
+        ? 2
+        : 3;
+    matches.add((index, score));
+  }
+  matches.sort((a, b) {
+    final byScore = a.$2.compareTo(b.$2);
+    return byScore == 0 ? a.$1.compareTo(b.$1) : byScore;
+  });
+  return [for (final match in matches) match.$1];
 }
 
 class _NoQueueSearchResults extends StatelessWidget {
-  const _NoQueueSearchResults();
+  const _NoQueueSearchResults({required this.onClear});
+
+  final VoidCallback onClear;
 
   @override
   Widget build(BuildContext context) => Center(
     child: Padding(
       padding: const EdgeInsets.all(20),
-      child: Text(
-        'Ничего не найдено. Измените запрос или очистите поиск.',
-        textAlign: TextAlign.center,
-        style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Ничего не найдено',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          TextButton(onPressed: onClear, child: const Text('Очистить поиск')),
+        ],
       ),
     ),
   );

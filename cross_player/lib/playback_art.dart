@@ -24,12 +24,15 @@ class PlaybackArt extends StatelessWidget {
         fullscreenDialog: true,
         builder: (context) => Scaffold(
           backgroundColor: Colors.black,
-          body: ListenableBuilder(
-            listenable: Listenable.merge([player, options]),
-            builder: (context, _) => PlaybackArt(
-              player: player,
-              options: options,
-              metadata: const TrackMetadata(),
+          body: _DownSwipeDismiss(
+            onDismiss: () => Navigator.pop(context),
+            child: ListenableBuilder(
+              listenable: Listenable.merge([player, options]),
+              builder: (context, _) => PlaybackArt(
+                player: player,
+                options: options,
+                metadata: const TrackMetadata(),
+              ),
             ),
           ),
         ),
@@ -76,13 +79,6 @@ class PlaybackArt extends StatelessWidget {
           onTap: showCover
               ? null
               : () => options.change(() => options.tint = options.tint.next),
-          onVerticalDragEnd: full
-              ? (event) {
-                  if ((event.primaryVelocity ?? 0) > 180) {
-                    Navigator.pop(context);
-                  }
-                }
-              : null,
           behavior: HitTestBehavior.opaque,
           child: Stack(
             fit: StackFit.expand,
@@ -185,14 +181,46 @@ class PlaybackArt extends StatelessWidget {
   }
 }
 
+class _DownSwipeDismiss extends StatefulWidget {
+  const _DownSwipeDismiss({required this.onDismiss, required this.child});
+  final VoidCallback onDismiss;
+  final Widget child;
+
+  @override
+  State<_DownSwipeDismiss> createState() => _DownSwipeDismissState();
+}
+
+class _DownSwipeDismissState extends State<_DownSwipeDismiss> {
+  double _distance = 0;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onVerticalDragStart: (_) => _distance = 0,
+    onVerticalDragUpdate: (event) => _distance += event.delta.dy,
+    onVerticalDragEnd: (event) {
+      if (_distance >= 64 ||
+          (_distance >= 16 && (event.primaryVelocity ?? 0) > 180)) {
+        widget.onDismiss();
+      }
+    },
+    child: widget.child,
+  );
+}
+
 class PlayerSwipe extends StatefulWidget {
-  const PlayerSwipe({super.key, required this.onSwipe, required this.child});
+  const PlayerSwipe({
+    super.key,
+    required this.onSwipe,
+    required this.child,
+    this.previewDrag = false,
+  });
 
   factory PlayerSwipe.tracks({
     required PlayerController player,
     required Widget child,
   }) {
     return PlayerSwipe(
+      previewDrag: true,
       onSwipe: (left) {
         if (left && player.hasNext) player.next();
         if (!left && player.hasPrevious) player.previous();
@@ -203,6 +231,7 @@ class PlayerSwipe extends StatefulWidget {
 
   final ValueChanged<bool> onSwipe;
   final Widget child;
+  final bool previewDrag;
 
   @override
   State<PlayerSwipe> createState() => _PlayerSwipeState();
@@ -210,19 +239,55 @@ class PlayerSwipe extends StatefulWidget {
 
 class _PlayerSwipeState extends State<PlayerSwipe> {
   double _distance = 0;
+  bool _dragging = false;
 
   void _finish(DragEndDetails event) {
     final speed = event.primaryVelocity ?? 0;
-    if (_distance.abs() < 56 && speed.abs() < 180) return;
-    widget.onSwipe((_distance.abs() >= 56 ? _distance : speed) < 0);
+    final distance = _distance;
+    _reset();
+    if (distance.abs() < 48 &&
+        (distance.abs() < 16 || speed.abs() < 180 || distance * speed <= 0)) {
+      return;
+    }
+    widget.onSwipe(distance < 0);
+  }
+
+  void _reset() {
+    if (widget.previewDrag) setState(() => _dragging = false);
+    _distance = 0;
   }
 
   @override
   Widget build(BuildContext context) => GestureDetector(
     behavior: HitTestBehavior.opaque,
-    onHorizontalDragStart: (_) => _distance = 0,
-    onHorizontalDragUpdate: (details) => _distance += details.delta.dx,
+    onHorizontalDragStart: (_) {
+      _distance = 0;
+      if (widget.previewDrag) setState(() => _dragging = true);
+    },
+    onHorizontalDragUpdate: (details) {
+      if (widget.previewDrag) {
+        setState(() => _distance += details.delta.dx);
+      } else {
+        _distance += details.delta.dx;
+      }
+    },
     onHorizontalDragEnd: _finish,
-    child: widget.child,
+    onHorizontalDragCancel: _reset,
+    child: widget.previewDrag
+        ? ClipRect(
+            child: AnimatedContainer(
+              duration: _dragging || MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              transform: Matrix4.translationValues(
+                _dragging ? _distance.clamp(-64.0, 64.0) * .45 : 0,
+                0,
+                0,
+              ),
+              child: widget.child,
+            ),
+          )
+        : widget.child,
   );
 }
