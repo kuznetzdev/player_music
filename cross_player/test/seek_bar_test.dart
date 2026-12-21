@@ -24,6 +24,34 @@ Widget _host({
 );
 
 void main() {
+  testWidgets('seek increases from left to right even in RTL layouts', (
+    tester,
+  ) async {
+    final requests = <Duration>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Directionality(
+            textDirection: TextDirection.rtl,
+            child: SeekBar(
+              position: const Duration(seconds: 30),
+              duration: const Duration(minutes: 1),
+              onSeek: (time) async => requests.add(time),
+            ),
+          ),
+        ),
+      ),
+    );
+    final rect = tester.getRect(find.byType(Slider));
+    await tester.tapAt(Offset(rect.left + 25, rect.center.dy));
+    await tester.pumpAndSettle();
+    await tester.tapAt(Offset(rect.right - 25, rect.center.dy));
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(2));
+    expect(requests.first, lessThan(requests.last));
+    expect(requests.first, lessThan(const Duration(seconds: 30)));
+  });
+
   testWidgets('drag previews, commits once, and holds until seek completes', (
     tester,
   ) async {
